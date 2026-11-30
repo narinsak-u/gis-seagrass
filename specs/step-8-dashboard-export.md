@@ -1,7 +1,7 @@
 # Step 8 — Analytics Dashboard & Data Export
 
 **Project:** GIS Seagrass Monitoring System  
-**Status:** Agreed — ready for implementation; implementation not started  
+**Status:** Implemented and verified  
 **Priority:** Optional  
 **Prerequisites:** Steps 1–7 and 9 implemented and verified  
 **Git prefix:** `step-8:`  
@@ -215,19 +215,19 @@ Tracked in `.scratch/step-8-dashboard-export/issues/`:
 
 ## 8. Verification and acceptance criteria
 
-- [ ] Summary counts use only active Sites; no duplicate counting from joins.
-- [ ] Total area equals sum of stored `area_rai`; overlaps are not presented as union area and UI labels it "Sum of Site areas".
-- [ ] Status buckets match the existing `deriveSiteStatus` semantics including tied latest Survey dates, no Survey, and threshold boundaries, and always return all 5 statuses.
-- [ ] Province counts/areas include all reference Provinces (including 0-Site Provinces), match `code ASC` ordering, and sum to aggregate active Site totals when unfiltered.
-- [ ] Monthly trend bins by `surveyed_on`, respects shared `from`/`to` defaults (12 months Asia/Bangkok) and 120-month cap, and zero-fills empty months (`averageCoverPercent: null, surveyCount: 0`).
-- [ ] Public/protected access matches finalized contracts (`surveys.csv` requires `viewer`/`editor`/`admin`); no private Survey or audit columns leak into public/export responses.
-- [ ] CSV quoting/UTF-8 BOM/`\r\n`, embedded delimiters/newlines, `|`-joined species, and text-only formula injection neutralization are covered.
-- [ ] GeoJSON is valid, includes only active matching Sites ordered by `code ASC`, requires `bbox` or `province`, validates BBOX, and preserves `[lon, lat]` axis order.
-- [ ] Export size/row caps (10,000 CSV / 2,000 GeoJSON) are enforced **before** response serialization via `limit + 1` returning HTTP `413` `EXPORT_LIMIT_EXCEEDED`.
-- [ ] Frontend validates response shapes with Zod, persists auth across `/` ↔ `/dashboard`, handles loading/empty/errors/retry/401/413, updates on Step 7 mutations, and works at 375px with keyboard access.
-- [ ] Existing Step 6 map, Step 7 editing, authentication, Site/Survey CRUD, imports, and Step 9 gateway work unchanged.
-- [ ] Backend build, unit, and PostGIS integration tests pass using a **disposable** database; frontend lint, typecheck, unit tests, build, and isolated Playwright E2E pass.
-- [ ] `README.md`, `DESIGN.md`, and `specs/README.md` reflect verified implementation; Step 8 is not marked complete until verified.
+- [x] Summary counts use only active Sites; no duplicate counting from joins.
+- [x] Total area equals sum of stored `area_rai`; overlaps are not presented as union area and UI labels it "Sum of Site areas".
+- [x] Status buckets match the existing `deriveSiteStatus` semantics including tied latest Survey dates, no Survey, and threshold boundaries, and always return all 5 statuses.
+- [x] Province counts/areas include all reference Provinces (including 0-Site Provinces), match `code ASC` ordering, and sum to aggregate active Site totals when unfiltered.
+- [x] Monthly trend bins by `surveyed_on`, respects shared `from`/`to` defaults (12 months Asia/Bangkok) and 120-month cap, and zero-fills empty months (`averageCoverPercent: null, surveyCount: 0`).
+- [x] Public/protected access matches finalized contracts (`surveys.csv` requires `viewer`/`editor`/`admin`); no private Survey or audit columns leak into public/export responses.
+- [x] CSV quoting/UTF-8 BOM/`\r\n`, embedded delimiters/newlines, `|`-joined species, and text-only formula injection neutralization are covered.
+- [x] GeoJSON is valid, includes only active matching Sites ordered by `code ASC`, requires `bbox` or `province`, validates BBOX, and preserves `[lon, lat]` axis order.
+- [x] Export size/row caps (10,000 CSV / 2,000 GeoJSON) are enforced **before** response serialization via `limit + 1` returning HTTP `413` `EXPORT_LIMIT_EXCEEDED`.
+- [x] Frontend validates response shapes with Zod, persists auth across `/` ↔ `/dashboard`, handles loading/empty/errors/retry/401/413, updates on Step 7 mutations, and works at 375px with keyboard access.
+- [x] Existing Step 6 map, Step 7 editing, authentication, Site/Survey CRUD, imports, and Step 9 gateway work unchanged.
+- [x] Backend build, unit, and PostGIS integration tests pass using a **disposable** database; frontend lint, typecheck, unit tests, build, and isolated Playwright E2E pass.
+- [x] `README.md`, `DESIGN.md`, and `specs/README.md` reflect verified implementation; Step 8 is not marked complete until verified.
 
 ## 9. Confirmed decisions
 
