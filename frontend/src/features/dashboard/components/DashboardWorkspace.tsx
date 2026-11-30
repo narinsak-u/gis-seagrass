@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ApiClientError } from "@/src/lib/api";
 import { AuthControls } from "@/src/features/auth/components/AuthControls";
+import { ExportActions } from "@/src/features/exports/components/ExportActions";
 import { AppHeader } from "@/src/features/shared/components/AppHeader";
 import {
   buildDashboardSearchParams,
@@ -172,14 +173,27 @@ export function DashboardWorkspace({ exportActions }: DashboardWorkspaceProps) {
     Boolean(draftFilters.from) ||
     Boolean(draftFilters.to);
 
+  const defaultExportActions = (
+    <ExportActions
+      province={activeProvince ?? ""}
+      provinceLabel={activeProvinceLabel}
+      from={activeFrom ?? ""}
+      to={activeTo ?? ""}
+      provinceValid={urlProvinceValid}
+      dateRangeValid={urlAllValid}
+    />
+  );
+
   const renderedExportActions =
-    typeof exportActions === "function"
-      ? exportActions({
-          province: activeProvince ?? "",
-          from: activeFrom ?? "",
-          to: activeTo ?? "",
-        })
-      : exportActions;
+    exportActions === undefined
+      ? defaultExportActions
+      : typeof exportActions === "function"
+        ? exportActions({
+            province: activeProvince ?? "",
+            from: activeFrom ?? "",
+            to: activeTo ?? "",
+          })
+        : exportActions;
 
   return (
     <div className="flex min-h-dvh w-full flex-col bg-[#EEF4F5] text-[#0F292E]">
@@ -190,7 +204,7 @@ export function DashboardWorkspace({ exportActions }: DashboardWorkspaceProps) {
       />
 
       <main className="mx-auto w-full max-w-7xl flex-1 space-y-5 px-3 py-4 sm:px-6 sm:py-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-3">
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-[#0F292E] sm:text-xl">
               Analytics Dashboard
@@ -203,7 +217,7 @@ export function DashboardWorkspace({ exportActions }: DashboardWorkspaceProps) {
             <section
               aria-label="Data exports"
               data-testid="dashboard-export-slot"
-              className="w-full sm:w-auto"
+              className="w-full"
             >
               {renderedExportActions}
             </section>
