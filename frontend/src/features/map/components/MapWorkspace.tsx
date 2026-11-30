@@ -29,6 +29,8 @@ import { MapWorkspaceStatus } from "./MapWorkspaceStatus";
 export interface MapWorkspaceProps {
   /** Extension slot for Ticket 04 authentication bar / identity display. */
   headerActions?: ReactNode;
+  /** Admin Site creation control. */
+  siteCreationAction?: ReactNode;
   /** Extension slot for Ticket 02 synchronized viewport table, filters, and Site detail panel. */
   sidePanel?: ReactNode | ((onResetView: () => void) => ReactNode);
   /** Optional province filter forwarded to /api/sites.geojson?province=... (Ticket 02). */
@@ -51,12 +53,15 @@ export interface MapWorkspaceProps {
   retrySignal?: number;
   /** Callback whenever viewport Province features load so filters can enrich labels (Ticket 02). */
   onProvincesChange?: (provinces: ProvinceFeature[]) => void;
+  /** Whether persisted Site polygons can be selected. */
+  siteSelectionEnabled?: boolean;
 }
 
 
 
 export function MapWorkspace({
   headerActions,
+  siteCreationAction,
   sidePanel,
   provinceFilter,
   visibleSitesOverride,
@@ -68,6 +73,7 @@ export function MapWorkspace({
   onViewportBoundsChange,
   retrySignal = 0,
   onProvincesChange,
+  siteSelectionEnabled = true,
 }: MapWorkspaceProps) {
   const [settledBounds, setSettledBounds] = useState<BboxBounds | null>(null);
   const [basemapNotice, setBasemapNotice] = useState<string | null>(null);
@@ -225,11 +231,17 @@ export function MapWorkspace({
           aria-label="Map workspace"
           className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
         >
+          {siteCreationAction && (
+            <div className="absolute left-3 top-3 z-20">
+              {siteCreationAction}
+            </div>
+          )}
           <SeagrassMap
             sites={displayedSites}
             provinces={provincesState.data}
             surveyPoints={surveyPoints}
             selectedSiteCode={selectedSiteCode}
+            siteSelectionEnabled={siteSelectionEnabled}
             resetViewSignal={resetViewSignal}
             onInitialBounds={handleInitialBounds}
             onSettledBounds={handleSettledBounds}

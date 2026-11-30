@@ -61,6 +61,7 @@ test("admin can rename a selected Site and viewer retains read-only detail", asy
   const detail = page.getByRole("region", { name: "Site detail" });
   await expect(detail).toBeVisible();
   await expect(detail.getByRole("button", { name: "Edit Site" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create Site" })).toHaveCount(0);
   await signIn(page, "admin");
 
   const freshDetail = page.waitForResponse((response) =>
@@ -110,4 +111,105 @@ test("admin can rename a selected Site and viewer retains read-only detail", asy
   await expect(detail.getByRole("button", { name: "Edit Site" })).toHaveCount(0);
   await expect(detail.getByRole("region", { name: "Survey history" })).toBeVisible();
   await expect(table.getByRole("button", { name: new RegExp(`Select site ${siteCode}, ${renamed}`) })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create Site" })).toHaveCount(0);
+});
+test("admin creates a Polygon Site and the saved geometry is returned by the API", async ({ page }) => {
+  test.setTimeout(90_000);
+  const collection = await openWorkspace(page);
+  const source = collection.features.find((feature: { geometry: { type: string } }) =>
+    feature.geometry.type === "Polygon" || feature.geometry.type === "MultiPolygon",
+  );
+  expect(source).toBeTruthy();
+  const ring = source.geometry.type === "Polygon"
+    ? source.geometry.coordinates[0]
+    : source.geometry.coordinates[0][0];
+  const vertices = ring.slice(0, -1).map(([longitude, latitude]: [number, number]) =>
+    `${longitude},${latitude}`,
+  ).join("\n");
+
+  await signIn(page, "admin");
+  const createButton = page.getByRole("button", { name: "Create Site" });
+  await createButton.click();
+  const form = page.locator("#create-site-form");
+  await expect(form.getByRole("heading", { name: "Create Polygon Site" })).toBeVisible();
+  await form.getByRole("button", { name: "Start drawing polygon" }).click();
+  const map = page.getByRole("region", { name: "Seagrass sites interactive map" });
+  const bounds = await map.boundingBox();
+  expect(bounds).not.toBeNull();
+  for (const [x, y] of [[0.6, 0.4], [0.7, 0.4], [0.7, 0.5], [0.6, 0.5], [0.6, 0.4]]) {
+    await map.click({ position: { x: bounds!.width * x, y: bounds!.height * y } });
+  }
+  await form.getByRole("button", { name: "Review polygon" }).click();
+  await expect(form.getByRole("status")).toContainText("Not saved");
+  await form.getByRole("button", { name: "Cancel / discard" }).click();
+  await expect(form).toHaveCount(0);
+
+  await createButton.click();
+  await form.getByLabel("Site code").fill("DRAFT-DISCARD");
+  await form.getByLabel("Site name").fill("Discarded draft");
+  const coordinateInput = form.getByRole("textbox", { name: "Polygon coordinates" });
+  await coordinateInput.fill(vertices);
+  await form.getByRole("button", { name: "Review polygon" }).click();
+  await form.getByRole("button", { name: "Cancel / discard" }).click();
+  await createButton.click();
+  await expect(form.getByRole("textbox", { name: "Polygon coordinates" })).toHaveValue("");
+  await form.getByRole("button", { name: "Cancel / discard" }).click();
+
+  await createButton.click();
+  const code = `E2E-${Date.now()}`;
+  await form.getByLabel("Site code").fill(code);
+  await form.getByLabel("Site name").fill("Polygon creation check");
+  await coordinateInput.fill(vertices);
+  await form.getByRole("button", { name: "Review polygon" }).click();
+  await expect(form.getByRole("status")).toContainText("Not saved");
+  await coordinateInput.fill("invalid coordinates");
+  await expect(form.getByRole("button", { name: "Confirm and save Site" })).toHaveCount(0);
+  await expect(form.getByRole("button", { name: "Review polygon" })).toBeVisible();
+  await coordinateInput.fill(vertices);
+  await form.getByRole("button", { name: "Review polygon" }).click();
+  const createdResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/sites" &&
+    response.request().method() === "POST",
+  );
+  await form.getByRole("button", { name: "Confirm and save Site" }).click();
+  const saved = await createdResponse;
+  const requestBody = saved.request().postDataJSON();
+  expect(requestBody.geometry.type).toBe("Polygon");
+  expect(saved.ok()).toBeTruthy();
+  const created = await saved.json();
+  expect(created.geometry.type).toBe("MultiPolygon");
+  expect(created.properties).toMatchObject({
+    code,
+    name: "Polygon creation check",
+  });
+  expect(created.properties.province_code).toBeTruthy();
+  expect(created.properties.area_rai).toBeGreaterThan(0);
+
+  const persistedResponse = await page.request.get(new URL(
+    `/api/sites/${encodeURIComponent(code)}`,
+    page.url(),
+  ).toString());
+  expect(persistedResponse.ok()).toBeTruthy();
+  const persisted = await persistedResponse.json();
+  expect(persisted.geometry).toEqual(created.geometry);
+  expect(persisted.properties.code).toBe(code);
+  await createButton.click();
+  await form.getByLabel("Site code").fill(code);
+  await form.getByLabel("Site name").fill("Must remain unchanged");
+  await form.getByRole("textbox", { name: "Polygon coordinates" }).fill(vertices);
+  await form.getByRole("button", { name: "Review polygon" }).click();
+  const rejectedResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/sites" &&
+    response.request().method() === "POST",
+  );
+  await form.getByRole("button", { name: "Confirm and save Site" }).click();
+  expect((await rejectedResponse).ok()).toBe(false);
+  await expect(form.getByRole("alert")).toBeVisible();
+  const unchangedResponse = await page.request.get(new URL(
+    `/api/sites/${encodeURIComponent(code)}`,
+    page.url(),
+  ).toString());
+  const unchanged = await unchangedResponse.json();
+  expect(unchanged.properties.name).toBe("Polygon creation check");
+  expect(unchanged.geometry).toEqual(persisted.geometry);
 });

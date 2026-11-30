@@ -33,6 +33,7 @@ import { SitesWorkspacePanel } from "./SitesWorkspacePanel";
 import type { BboxBounds, SiteDetailFeature, SiteFeature } from "../types";
 import type { ViewportSitesState } from "../viewport";
 import { useSitesWorkspaceStore } from "../state/workspace-store";
+import { SiteCreateControl } from "./SiteCreateControl";
 
 
 export interface SitesWorkspaceProps {
@@ -98,6 +99,7 @@ export function SitesWorkspace({
   const [selectedFeature, setSelectedFeature] = useState<SiteFeature | null>(null);
   const [retrySignal, setRetrySignal] = useState(0);
   const [isMobilePanelOpen, setIsMobilePanelOpen] = useState(true);
+  const [isCreatingPolygon, setIsCreatingPolygon] = useState(false);
 
   const { state: detailState, retry: retryDetail } = useSiteDetail(selectedSiteCode);
   const {
@@ -195,6 +197,10 @@ export function SitesWorkspace({
   const handleMapReady = useCallback((map: maplibregl.Map) => {
     mapRef.current = map;
     onMapReadyRef.current?.(map);
+  }, []);
+  const getMap = useCallback(() => mapRef.current, []);
+  const handleCreateModeChange = useCallback((active: boolean) => {
+    setIsCreatingPolygon(active);
   }, []);
 
   const handleFiltersChange = useCallback((next: SiteFilterCriteria) => {
@@ -339,6 +345,9 @@ export function SitesWorkspace({
   return (
     <MapWorkspace
       headerActions={headerActions}
+      siteCreationAction={user?.role === "admin" ? (
+        <SiteCreateControl getMap={getMap} onModeChange={handleCreateModeChange} />
+      ) : null}
       sidePanel={sidePanel}
       provinceFilter={filters.province || undefined}
       visibleSitesOverride={filteredCollection}
@@ -350,6 +359,7 @@ export function SitesWorkspace({
       onViewportBoundsChange={onViewportBoundsChange}
       onProvincesChange={handleProvincesChange}
       retrySignal={retrySignal}
+      siteSelectionEnabled={!isCreatingPolygon}
     />
   );
 }

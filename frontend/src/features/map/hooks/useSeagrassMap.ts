@@ -85,6 +85,7 @@ export function useSeagrassMap({
   onSelectSite,
   onMapReady,
   onBasemapError,
+  siteSelectionEnabled = true,
 }: SeagrassMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -93,6 +94,7 @@ export function useSeagrassMap({
   const latestSitesRef = useRef<SiteFeatureCollection>(EMPTY_FEATURE_COLLECTION);
   const latestProvincesRef = useRef<ProvinceFeatureCollection>(EMPTY_PROVINCE_COLLECTION);
   const latestSurveyPointsRef = useRef<SurveyPointFeatureCollection>(EMPTY_SURVEY_POINT_COLLECTION);
+  const siteSelectionEnabledRef = useRef(siteSelectionEnabled);
   const latestSelectedCodeRef = useRef<string | null>(selectedSiteCode);
 
   const onInitialBoundsRef = useRef(onInitialBounds);
@@ -109,6 +111,7 @@ export function useSeagrassMap({
   latestSitesRef.current = sites ?? EMPTY_FEATURE_COLLECTION;
   latestProvincesRef.current = provinces ?? EMPTY_PROVINCE_COLLECTION;
   latestSurveyPointsRef.current = surveyPoints ?? EMPTY_SURVEY_POINT_COLLECTION;
+  siteSelectionEnabledRef.current = siteSelectionEnabled;
   latestSelectedCodeRef.current = selectedSiteCode;
 
   useEffect(() => {
@@ -191,6 +194,7 @@ export function useSeagrassMap({
         });
         if (pointHits.length > 0) return;
       }
+      if (!siteSelectionEnabledRef.current) return;
       const feature = event.features?.[0];
       if (!feature || !onSelectSiteRef.current) return;
       const code = feature.properties?.code;

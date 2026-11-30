@@ -1,7 +1,8 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError, apiClient } from "@/src/lib/api";
-import { renameSite } from "../api";
+import { createSite, renameSite } from "../api";
+import { parsePolygonCoordinates } from "../site-creation";
 import { invalidateSiteQueries, siteQueryKeys } from "../hooks/site-detail-query";
 import { siteNameSchema, siteWriteResponseSchema } from "../schema";
 
@@ -91,6 +92,82 @@ describe("Site rename API", () => {
       code,
       details: { current: savedSite },
     } satisfies Partial<ApiClientError>);
+  });
+});
+
+describe("Site creation API", () => {
+  it("posts only the code, name, and WGS84 Polygon with the explicit token", async () => {
+    const geometry = {
+      type: "Polygon" as const,
+      coordinates: [[[99, 7], [100, 7], [100, 8], [99, 8], [99, 7]]] as [number, number][][],
+    };
+    const request = vi.spyOn(apiClient, "request").mockResolvedValue({
+      status: 201,
+      data: {
+        ...savedSite,
+        geometry,
+        properties: { ...savedSite.properties, code: "NEW-01", name: "New meadow" },
+      },
+    } as never);
+
+    const result = await createSite({
+      code: "NEW-01",
+      name: " New meadow ",
+      geometry,
+      token: "current-session-token",
+    });
+
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      url: "/sites",
+      method: "POST",
+      data: {
+        type: "Feature",
+        geometry,
+        properties: { code: "NEW-01", name: "New meadow" },
+      },
+      headers: { Authorization: "Bearer current-session-token" },
+    }));
+    expect(result.properties.code).toBe("NEW-01");
+    expect(result.properties.area_rai).toBe(120);
+  });
+
+  it("preserves server validation errors and rejects malformed responses", async () => {
+    const geometry = {
+      type: "Polygon" as const,
+      coordinates: [[[99, 7], [100, 7], [100, 8], [99, 8], [99, 7]]] as [number, number][][],
+    };
+    vi.spyOn(apiClient, "request").mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 409,
+        data: { error: { code: "DUPLICATE_CODE", message: "Code is reserved", details: {} } },
+      },
+    });
+    await expect(createSite({
+      code: "NEW-01", name: "New meadow", geometry, token: "token",
+    })).rejects.toMatchObject({ status: 409, code: "DUPLICATE_CODE", message: "Code is reserved" });
+
+    vi.mocked(apiClient.request).mockResolvedValue({
+      status: 201,
+      data: { ...savedSite, properties: { ...savedSite.properties, code: "WRONG" } },
+    } as never);
+    await expect(createSite({
+      code: "NEW-01", name: "New meadow", geometry, token: "token",
+    })).rejects.toMatchObject({ code: "INVALID_API_RESPONSE" });
+  });
+});
+
+describe("Polygon coordinate entry", () => {
+  it("parses longitude/latitude pairs and closes the ring", () => {
+    expect(parsePolygonCoordinates("99,7\n100,7\n100,8\n99,8")).toEqual({
+      type: "Polygon",
+      coordinates: [[[99, 7], [100, 7], [100, 8], [99, 8], [99, 7]]],
+    });
+  });
+
+  it("rejects malformed and out-of-range coordinates", () => {
+    expect(() => parsePolygonCoordinates("99,7\nnope\n100,8")).toThrow();
+    expect(() => parsePolygonCoordinates("181,7\n100,7\n100,8")).toThrow();
   });
 });
 

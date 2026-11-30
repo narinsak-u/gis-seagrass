@@ -18,4 +18,5 @@ export interface SeagrassMapProps {
   onSelectSite?: (feature: SiteFeature) => void;
   onMapReady?: (map: maplibregl.Map) => void;
   onBasemapError?: (message: string) => void;
+  siteSelectionEnabled?: boolean;
 }
