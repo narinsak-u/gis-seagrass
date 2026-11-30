@@ -2,6 +2,7 @@
 
 import type { SiteDetailFeature } from "@/src/features/sites/types";
 import type { SurveyHistoryState } from "../types";
+import { DeleteSurveyControl } from "./DeleteSurveyControl";
 
 export interface SurveyHistorySectionProps {
   site: SiteDetailFeature;
@@ -240,6 +241,11 @@ export function SurveyHistorySection({
                     {item.note}
                   </p>
                 )}
+                <DeleteSurveyControl
+                  id={item.id}
+                  siteCode={site.properties.code}
+                  surveyedOn={item.surveyed_on}
+                />
               </li>
             ))}
           </ol>

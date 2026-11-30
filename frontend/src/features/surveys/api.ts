@@ -31,3 +31,21 @@ export async function fetchSiteSurveys({
   }
   return result.data;
 }
+
+export interface DeleteSurveyParams {
+  id: string;
+  token: string;
+  signal?: AbortSignal;
+}
+
+export async function deleteSurvey({
+  id,
+  token,
+  signal,
+}: DeleteSurveyParams): Promise<void> {
+  await apiRequest<void>(`/surveys/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    token,
+    signal,
+  });
+}

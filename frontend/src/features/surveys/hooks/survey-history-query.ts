@@ -4,6 +4,8 @@ import { fetchSiteSurveys } from "../api";
 
 export const surveyQueryKeys = {
   all: ["surveys"] as const,
+  historyPrefix: (sessionEpoch: number, siteCode: string) =>
+    ["surveys", "history", sessionEpoch, siteCode] as const,
   history: (sessionEpoch: number, siteCode: string, pageSize: number) =>
     ["surveys", "history", sessionEpoch, siteCode, pageSize] as const,
 };
