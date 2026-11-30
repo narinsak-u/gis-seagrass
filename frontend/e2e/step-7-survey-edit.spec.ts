@@ -162,18 +162,32 @@ test("only admins edit loaded Survey history and saved edits refresh history, st
     await form.getByLabel("Note").fill("");
     await longitude.fill(String(newLon));
     await latitude.fill(String(newLat));
+    const cameraBbox = viewportBbox;
+    expect(cameraBbox).toBeTruthy();
+    const viewportRefresh = page.waitForResponse((response) =>
+      response.request().method() === "GET" && new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+    );
     const mutation = page.waitForResponse((response) =>
       new URL(response.url()).pathname === `/api/surveys/${original.id}` && response.request().method() === "PATCH",
     );
     await form.getByRole("button", { name: "Save changes" }).click();
     const savedResponse = await mutation;
     expect(savedResponse.status()).toBe(200);
+    const refreshedViewport = await viewportRefresh;
+    expect(refreshedViewport.ok()).toBeTruthy();
+    expect(new URL(refreshedViewport.url()).searchParams.get("bbox")?.split(",").map(Number)).toEqual(cameraBbox);
     const patch = savedResponse.request().postDataJSON();
     expect(patch).toMatchObject({
       lon: newLon,
       lat: newLat,
       cover_percent: 100,
     });
+    await expect(page.getByRole("searchbox", { name: "Search sites" })).toHaveValue(siteCode);
+    await expect(
+      page.getByRole("table", { name: "Active sites in map view" })
+        .getByRole("row")
+        .filter({ hasText: siteCode }),
+    ).toHaveAttribute("aria-current", "true");
     if (original.species.length === 0) expect(patch).not.toHaveProperty("species");
     else expect(patch.species).toEqual([]);
     if (original.note === null) expect(patch).not.toHaveProperty("note");

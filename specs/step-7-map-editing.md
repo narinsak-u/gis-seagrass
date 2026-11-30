@@ -125,4 +125,4 @@ Commands (frontend): `npm ci`, `npm run lint`, `npx tsc --noEmit`, `npm test`, `
 5. Update `DESIGN.md`, `README.md` and `specs/README.md` **only to reflect verified work**. Do not mark Step 7 complete until all accepted requirements pass.
 6. Review diff, security, behavior and isolated tests; stop before Step 8.
 
-**Current state:** Scope agreed; implementation has not started. MapLibre drawing-library compatibility must be checked before 7B.
+**Current state:** Implemented and locally verified against E7-01–E7-12. Step 8 remains out of scope.

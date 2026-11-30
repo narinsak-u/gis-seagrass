@@ -107,6 +107,11 @@ test("linked Surveys and forbidden retirement leave the Site selected", async ({
 });
 
 test("confirmed retirement removes the Site from active reads without changing filters or camera", async ({ page }) => {
+  let lastBbox: string | null = null;
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (url.pathname.endsWith("/api/sites.geojson")) lastBbox = url.searchParams.get("bbox");
+  });
   await openWorkspace(page);
   await signIn(page, "admin");
   let retired = false;
@@ -121,6 +126,26 @@ test("confirmed retirement removes the Site from active reads without changing f
     await route.fulfill({ status: response.status(), contentType: "application/json", body: JSON.stringify(collection) });
   });
   const { table, detail } = await selectSite(page);
+  const startBbox = lastBbox;
+  expect(startBbox).toBeTruthy();
+  const canvas = page.getByRole("region", { name: "Seagrass sites interactive map" }).locator("canvas");
+  const bounds = await canvas.boundingBox();
+  expect(bounds).not.toBeNull();
+  const startX = bounds!.x + bounds!.width / 2;
+  const startY = bounds!.y + bounds!.height / 2;
+  const movedViewport = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith("/api/sites.geojson") && url.searchParams.get("bbox") !== startBbox;
+  });
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 205, startY + 240, { steps: 5 });
+  await page.mouse.up();
+  const moved = await movedViewport;
+  expect(moved.ok()).toBeTruthy();
+  const cameraBbox = new URL(moved.url()).searchParams.get("bbox");
+  expect(cameraBbox).toBeTruthy();
+  expect(cameraBbox).not.toBe(startBbox);
   await page.route(`**/api/sites/${siteCode}`, async (route) => {
     if (route.request().method() !== "DELETE") return route.continue();
     retired = true;
@@ -139,6 +164,7 @@ test("confirmed retirement removes the Site from active reads without changing f
   expect((await deleteResponse).status()).toBe(204);
   const refreshed = await activeSitesRefresh;
   expect(refreshed.ok()).toBeTruthy();
+  expect(new URL(refreshed.url()).searchParams.get("bbox")).toBe(cameraBbox);
   const collection = await refreshed.json();
   expect(collection.features.some((feature: { properties: { code: string } }) =>
     feature.properties.code === siteCode,

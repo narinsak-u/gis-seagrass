@@ -108,13 +108,21 @@ test("E7 Survey deletion confirms, preserves cancel, refreshes status and points
       body: JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Expired session", details: {} } }),
     });
   });
+  const deleteResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === `/api/surveys/${surveyId}` && response.request().method() === "DELETE",
+  );
   page.once("dialog", (dialog) => dialog.accept());
   await surveyRow.getByRole("button", { name: `Delete Survey dated ${surveyedOn}` }).click();
   await deleteStarted;
   await page.getByRole("button", { name: "Sign out" }).click();
   await signIn(page, "viewer");
   sendUnauthorized();
+  expect((await deleteResponse).status()).toBe(401);
   await expect(page.getByTestId("auth-role")).toHaveText("viewer");
+  await expect(history.locator(`[data-survey-id="${surveyId}"]`).getByText(note, { exact: true })).toBeVisible();
+  await expect(
+    history.locator('[data-testid="survey-history-complete-coverage"], [data-testid="survey-history-partial-coverage"]'),
+  ).toContainText(/map/);
   await page.unroute(deleteUrl);
   await page.getByRole("button", { name: "Sign out" }).click();
   await signIn(page, "admin");
