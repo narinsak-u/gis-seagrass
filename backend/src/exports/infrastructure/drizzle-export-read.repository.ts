@@ -1,9 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, gte, isNull, lte, max, sql } from 'drizzle-orm';
 import { DRIZZLE_DATABASE, sites, surveys, surveySpecies, type DatabaseProvider } from '../../platform/database';
+import type { BboxTuple } from '../../sites';
 import type {
   ExportReadRepository,
   SiteCsvExportRow,
+  SiteGeoJsonExportFilters,
+  SiteGeoJsonExportRow,
+  SiteGeoJsonGeometry,
   SurveyCsvExportFilters,
   SurveyCsvExportRow,
 } from '../application/export-read.repository';
@@ -12,14 +16,22 @@ import type {
 export class DrizzleExportReadRepository implements ExportReadRepository {
   constructor(@Inject(DRIZZLE_DATABASE) private readonly db: DatabaseProvider['db']) {}
 
-  async listSitesForCsv(province: string | undefined, limit: number): Promise<SiteCsvExportRow[]> {
-    const siteConditions = [isNull(sites.deletedAt)];
+  private buildActiveSiteWhere(province?: string, bbox?: BboxTuple) {
+    const conditions = [isNull(sites.deletedAt)];
     if (province !== undefined) {
-      siteConditions.push(eq(sites.provinceCode, province));
+      conditions.push(eq(sites.provinceCode, province));
     }
-    const siteWhere = and(...siteConditions);
+    if (bbox !== undefined) {
+      const [minLon, minLat, maxLon, maxLat] = bbox;
+      conditions.push(
+        sql`ST_Intersects(${sites.geom}, ST_MakeEnvelope(${minLon}, ${minLat}, ${maxLon}, ${maxLat}, 4326))`,
+      );
+    }
+    return and(...conditions);
+  }
 
-    const latestDates = this.db.$with('latest_dates').as(
+  private buildLatestDatesCte(siteWhere: ReturnType<typeof and>) {
+    return this.db.$with('latest_dates').as(
       this.db
         .select({
           siteId: surveys.siteId,
@@ -30,6 +42,11 @@ export class DrizzleExportReadRepository implements ExportReadRepository {
         .where(siteWhere)
         .groupBy(surveys.siteId),
     );
+  }
+
+  async listSitesForCsv(province: string | undefined, limit: number): Promise<SiteCsvExportRow[]> {
+    const siteWhere = this.buildActiveSiteWhere(province);
+    const latestDates = this.buildLatestDatesCte(siteWhere);
 
     return this.db
       .with(latestDates)
@@ -40,6 +57,36 @@ export class DrizzleExportReadRepository implements ExportReadRepository {
         area_rai: sql<number>`${sites.areaRai}::float8`,
         version: sites.version,
         coverPercentages: sql<number[]>`COALESCE(array_agg(${surveys.coverPercent}::float8) FILTER (WHERE ${surveys.id} IS NOT NULL), ARRAY[]::float8[])`,
+      })
+      .from(sites)
+      .leftJoin(latestDates, eq(sites.id, latestDates.siteId))
+      .leftJoin(
+        surveys,
+        and(
+          eq(surveys.siteId, latestDates.siteId),
+          eq(surveys.surveyedOn, latestDates.latestSurveyedOn),
+        ),
+      )
+      .where(siteWhere)
+      .groupBy(sites.id)
+      .orderBy(asc(sites.code))
+      .limit(limit);
+  }
+
+  async listSitesForGeoJson(filters: SiteGeoJsonExportFilters, limit: number): Promise<SiteGeoJsonExportRow[]> {
+    const siteWhere = this.buildActiveSiteWhere(filters.province, filters.bbox);
+    const latestDates = this.buildLatestDatesCte(siteWhere);
+
+    return this.db
+      .with(latestDates)
+      .select({
+        code: sites.code,
+        name: sites.name,
+        province_code: sites.provinceCode,
+        area_rai: sql<number>`${sites.areaRai}::float8`,
+        version: sites.version,
+        coverPercentages: sql<number[]>`COALESCE(array_agg(${surveys.coverPercent}::float8) FILTER (WHERE ${surveys.id} IS NOT NULL), ARRAY[]::float8[])`,
+        geometry: sql<SiteGeoJsonGeometry>`ST_AsGeoJSON(${sites.geom}, 15)::jsonb`,
       })
       .from(sites)
       .leftJoin(latestDates, eq(sites.id, latestDates.siteId))

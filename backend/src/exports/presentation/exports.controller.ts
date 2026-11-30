@@ -2,20 +2,21 @@ import { Controller, Get, Query, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiExtraModels, ApiOperation, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { AuthGuard, Roles } from '../../auth/auth.module';
 import { ApiErrorEnvelope } from '../../platform/http';
-import { ExportQueries } from '../application/export-queries';
-import { ExportProvinceQueryDto, ExportSurveysQueryDto } from './exports.dto';
-import { EXPORT_ERROR_SCHEMA } from './exports.openapi';
+import { requireValidBbox } from '../../sites';
+import { ExportQueries, type SiteGeoJsonFeatureCollection } from '../application/export-queries';
+import { ExportProvinceQueryDto, ExportSitesGeoJsonQueryDto, ExportSurveysQueryDto } from './exports.dto';
+import { EXPORT_ERROR_SCHEMA, EXPORT_SITE_FEATURE_COLLECTION_SCHEMA } from './exports.openapi';
 
 interface HeaderWritableResponse {
   setHeader(name: string, value: string): void;
 }
 
-function buildCsvAttachmentFilename(prefix: 'sites' | 'surveys', province?: string): string {
-  return province ? `${prefix}-${province}.csv` : `${prefix}.csv`;
+function buildAttachmentFilename(prefix: 'sites' | 'surveys', extension: 'csv' | 'geojson', province?: string): string {
+  return province ? `${prefix}-${province}.${extension}` : `${prefix}.${extension}`;
 }
 
-function sendCsvHeaders(response: HeaderWritableResponse, filename: string): void {
-  response.setHeader('Content-Type', 'text/csv; charset=utf-8');
+function sendAttachmentHeaders(response: HeaderWritableResponse, contentType: string, filename: string): void {
+  response.setHeader('Content-Type', contentType);
   response.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
 }
 
@@ -37,8 +38,29 @@ export class ExportsController {
     @Res({ passthrough: true }) response: HeaderWritableResponse,
   ): Promise<string> {
     const csv = await this.exportQueries.sitesCsv(query.province);
-    sendCsvHeaders(response, buildCsvAttachmentFilename('sites', query.province));
+    sendAttachmentHeaders(response, 'text/csv; charset=utf-8', buildAttachmentFilename('sites', 'csv', query.province));
     return csv;
+  }
+
+  @Get('sites.geojson')
+  @ApiOperation({ description: 'Public bounded GeoJSON export of active Sites ordered by code ascending (max 2,000 features). Requires at least one of bbox or province.' })
+  @ApiQuery({ name: 'bbox', required: false, type: String, description: 'minLon,minLat,maxLon,maxLat in WGS84 (required if province is omitted)' })
+  @ApiQuery({ name: 'province', required: false, type: String, description: '2-digit Province code (required if bbox is omitted)' })
+  @ApiProduces('application/geo+json')
+  @ApiResponse({ status: 200, description: 'Sites GeoJSON FeatureCollection attachment', content: { 'application/geo+json': { schema: EXPORT_SITE_FEATURE_COLLECTION_SCHEMA } } })
+  @ApiResponse({ status: 400, description: 'INVALID_BBOX or VALIDATION_ERROR', schema: EXPORT_ERROR_SCHEMA })
+  async sitesGeoJson(
+    @Query() query: ExportSitesGeoJsonQueryDto,
+    @Res({ passthrough: true }) response: HeaderWritableResponse,
+  ): Promise<SiteGeoJsonFeatureCollection> {
+    const bbox = query.bbox !== undefined ? requireValidBbox(query.bbox) : undefined;
+    const collection = await this.exportQueries.sitesGeoJson({ bbox, province: query.province });
+    sendAttachmentHeaders(
+      response,
+      'application/geo+json; charset=utf-8',
+      buildAttachmentFilename('sites', 'geojson', query.province),
+    );
+    return collection;
   }
 
   @Get('surveys.csv')
@@ -58,7 +80,7 @@ export class ExportsController {
     @Res({ passthrough: true }) response: HeaderWritableResponse,
   ): Promise<string> {
     const csv = await this.exportQueries.surveysCsv(query);
-    sendCsvHeaders(response, buildCsvAttachmentFilename('surveys', query.province));
+    sendAttachmentHeaders(response, 'text/csv; charset=utf-8', buildAttachmentFilename('surveys', 'csv', query.province));
     return csv;
   }
 }

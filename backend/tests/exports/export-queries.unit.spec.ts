@@ -7,6 +7,7 @@ function createRepositoryStub(overrides: Partial<ExportReadRepository> = {}): Ex
   return {
     listSitesForCsv: async () => [],
     listSurveysForCsv: async () => [],
+    listSitesForGeoJson: async () => [],
     ...overrides,
   };
 }
@@ -147,5 +148,118 @@ test('ExportQueries.surveysCsv validates date pairs, allows >120-month or omitte
   await expect(overLimitQueries.surveysCsv({})).rejects.toMatchObject({
     code: 'EXPORT_LIMIT_EXCEEDED',
     details: { limit: 10_000 },
+  });
+});
+
+test('ExportQueries.sitesGeoJson requires bbox or province, maps FeatureCollection with derived status, and enforces 2,000-Site cap', async () => {
+  let capturedFilters: unknown;
+  let capturedLimit: number | undefined;
+
+  const queries = new ExportQueries(
+    createRepositoryStub({
+      listSitesForGeoJson: async (filters, limit) => {
+        capturedFilters = filters;
+        capturedLimit = limit;
+        return [
+          {
+            code: 'SITE-01',
+            name: 'Alpha Meadow',
+            province_code: '81',
+            area_rai: 12.5,
+            version: 2,
+            coverPercentages: [70, 80],
+            geometry: {
+              type: 'MultiPolygon',
+              coordinates: [[[[98.9, 8.05], [99.0, 8.05], [99.0, 8.15], [98.9, 8.15], [98.9, 8.05]]]],
+            },
+          },
+          {
+            code: 'SITE-02',
+            name: 'Empty Meadow',
+            province_code: '81',
+            area_rai: 5,
+            version: 1,
+            coverPercentages: [],
+            geometry: {
+              type: 'MultiPolygon',
+              coordinates: [[[[98.8, 8.0], [98.85, 8.0], [98.85, 8.04], [98.8, 8.04], [98.8, 8.0]]]],
+            },
+          },
+        ];
+      },
+    }),
+  );
+
+  await expect(queries.sitesGeoJson({})).rejects.toBeInstanceOf(ApplicationError);
+  await expect(queries.sitesGeoJson({})).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+  const collection = await queries.sitesGeoJson({ bbox: [98.8, 8.0, 99.1, 8.2], province: '81' });
+  expect(capturedFilters).toStrictEqual({ bbox: [98.8, 8.0, 99.1, 8.2], province: '81' });
+  expect(capturedLimit).toBe(2_001);
+  expect(collection).toStrictEqual({
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        geometry: {
+          type: 'MultiPolygon',
+          coordinates: [[[[98.9, 8.05], [99.0, 8.05], [99.0, 8.15], [98.9, 8.15], [98.9, 8.05]]]],
+        },
+        properties: {
+          code: 'SITE-01',
+          name: 'Alpha Meadow',
+          province_code: '81',
+          area_rai: 12.5,
+          version: 2,
+          siteStatus: 'very_good',
+        },
+      },
+      {
+        type: 'Feature',
+        geometry: {
+          type: 'MultiPolygon',
+          coordinates: [[[[98.8, 8.0], [98.85, 8.0], [98.85, 8.04], [98.8, 8.04], [98.8, 8.0]]]],
+        },
+        properties: {
+          code: 'SITE-02',
+          name: 'Empty Meadow',
+          province_code: '81',
+          area_rai: 5,
+          version: 1,
+          siteStatus: 'no_data',
+        },
+      },
+    ],
+  });
+
+  const makeRow = (index: number) => ({
+    code: `S-${index}`,
+    name: `Site ${index}`,
+    province_code: '81',
+    area_rai: 1,
+    version: 1,
+    coverPercentages: [],
+    geometry: {
+      type: 'MultiPolygon' as const,
+      coordinates: [[[[98.9, 8.05], [99.0, 8.05], [99.0, 8.15], [98.9, 8.15], [98.9, 8.05]]]],
+    },
+  });
+
+  const atLimitQueries = new ExportQueries(
+    createRepositoryStub({
+      listSitesForGeoJson: async () => Array.from({ length: 2_000 }, (_, i) => makeRow(i)),
+    }),
+  );
+  const atLimitResult = await atLimitQueries.sitesGeoJson({ province: '81' });
+  expect(atLimitResult.features).toHaveLength(2_000);
+
+  const overLimitQueries = new ExportQueries(
+    createRepositoryStub({
+      listSitesForGeoJson: async () => Array.from({ length: 2_001 }, (_, i) => makeRow(i)),
+    }),
+  );
+  await expect(overLimitQueries.sitesGeoJson({ bbox: [98.8, 8.0, 99.1, 8.2] })).rejects.toMatchObject({
+    code: 'EXPORT_LIMIT_EXCEEDED',
+    details: { limit: 2_000 },
   });
 });

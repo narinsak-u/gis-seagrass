@@ -1,15 +1,29 @@
 import { ApplicationError } from '../../shared';
-import { deriveSiteStatus, type SiteStatus } from '../../sites';
+import { deriveSiteStatus, type PublicSiteSummary, type SiteStatus } from '../../sites';
 import { isStrictCalendarDate } from '../../surveys';
 import { serializeCsv, type CsvColumn } from './csv-serializer';
 import type {
   ExportReadRepository,
   SiteCsvExportRow,
+  SiteGeoJsonExportFilters,
+  SiteGeoJsonGeometry,
   SurveyCsvExportFilters,
   SurveyCsvExportRow,
 } from './export-read.repository';
 
 export const CSV_EXPORT_LIMIT = 10_000;
+export const GEOJSON_EXPORT_LIMIT = 2_000;
+
+export interface SiteGeoJsonExportFeature {
+  type: 'Feature';
+  geometry: SiteGeoJsonGeometry;
+  properties: PublicSiteSummary;
+}
+
+export interface SiteGeoJsonFeatureCollection {
+  type: 'FeatureCollection';
+  features: SiteGeoJsonExportFeature[];
+}
 
 interface SiteCsvOutputRow {
   code: string;
@@ -85,5 +99,28 @@ export class ExportQueries {
     );
     assertWithinRowLimit(rows, CSV_EXPORT_LIMIT);
     return serializeCsv(SURVEY_CSV_COLUMNS, rows);
+  }
+
+  async sitesGeoJson(filters: SiteGeoJsonExportFilters): Promise<SiteGeoJsonFeatureCollection> {
+    if (!filters.bbox && !filters.province) {
+      throw new ApplicationError('VALIDATION_ERROR', 'Validation failed');
+    }
+    const rows = await this.repository.listSitesForGeoJson(filters, GEOJSON_EXPORT_LIMIT + 1);
+    assertWithinRowLimit(rows, GEOJSON_EXPORT_LIMIT);
+    return {
+      type: 'FeatureCollection',
+      features: rows.map((row) => ({
+        type: 'Feature',
+        geometry: row.geometry,
+        properties: {
+          code: row.code,
+          name: row.name,
+          province_code: row.province_code,
+          area_rai: Number(row.area_rai),
+          version: row.version,
+          siteStatus: deriveSiteStatus(row.coverPercentages),
+        },
+      })),
+    };
   }
 }
