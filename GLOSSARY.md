@@ -18,3 +18,10 @@ A dated observation of seagrass cover linked to a Site and located at a geograph
 
 **Site status**:
 An assessment of seagrass cover at a Site based on Surveys from its most recent observation date. A Site without Surveys has no data.
+
+**Province**:
+An administrative region identified by a two-digit code and Thai name that contains monitored Sites.
+
+**Monthly cover trend**:
+The mean seagrass cover percentage across Surveys recorded in each calendar month, distinct from Site status.
+_Avoid_: Historical Site status
