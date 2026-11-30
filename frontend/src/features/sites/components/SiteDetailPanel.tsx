@@ -4,8 +4,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiClientError } from "@/src/lib/api";
 import { useAuthStore } from "@/src/features/auth/auth-store";
-import { fetchSiteDetail, renameSite } from "../api";
-import { invalidateSiteQueries } from "../hooks/site-detail-query";
+import { fetchSiteDetail, renameSite, retireSite } from "../api";
+import { invalidateSiteQueries, siteQueryKeys } from "../hooks/site-detail-query";
 import { siteNameSchema, siteWriteResponseSchema, type SiteWriteFeature } from "../schema";
 import { getSiteStatusMeta } from "../status";
 import { formatProvinceLabel, type ProvinceNameLookup } from "../filtering";
@@ -52,11 +52,13 @@ export function SiteDetailPanel({
   const [isLoadingEditor, setIsLoadingEditor] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isReloadingConflict, setIsReloadingConflict] = useState(false);
+  const [isRetiring, setIsRetiring] = useState(false);
   const [editorName, setEditorName] = useState("");
   const [editorVersion, setEditorVersion] = useState<number | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [conflictSite, setConflictSite] = useState<SiteWriteFeature | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [retirementError, setRetirementError] = useState<string | null>(null);
 
   useEffect(() => {
     requestId.current += 1;
@@ -70,6 +72,8 @@ export function SiteDetailPanel({
     setEditorError(null);
     setConflictSite(null);
     setSuccessMessage(null);
+    setIsRetiring(false);
+    setRetirementError(null);
   }, [selectedCode, token, sessionEpoch]);
 
   function isCurrentRequest(id: number, code: string, requestToken: string, epoch: number) {
@@ -84,7 +88,7 @@ export function SiteDetailPanel({
 
   async function openEditor() {
     const code = selectedCode;
-    if (!code || role !== "admin" || !token) return;
+    if (!code || role !== "admin" || !token || mutationPending.current) return;
     const id = ++requestId.current;
     const requestToken = token;
     const epoch = sessionEpoch;
@@ -182,6 +186,49 @@ export function SiteDetailPanel({
     }
   }
 
+  async function retireSelectedSite() {
+    const code = selectedCode;
+    if (!code || role !== "admin" || !token || mutationPending.current) return;
+    if (!window.confirm(`Retire Site ${code}? It will be removed from active monitoring.`)) return;
+
+    const id = ++requestId.current;
+    const requestToken = token;
+    const epoch = sessionEpoch;
+    mutationPending.current = true;
+    setIsRetiring(true);
+    setRetirementError(null);
+    try {
+      await retireSite({ code, token: requestToken });
+      const session = useAuthStore.getState();
+      if (session.token !== requestToken || session.sessionEpoch !== epoch) return;
+      queryClient.removeQueries({ queryKey: siteQueryKeys.detail(code), exact: true });
+      void queryClient.invalidateQueries({ queryKey: ["sites", "viewport"] });
+      if (isCurrentRequest(id, code, requestToken, epoch)) onClose();
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 401) {
+        const session = useAuthStore.getState();
+        if (session.token === requestToken && session.sessionEpoch === epoch) {
+          handleUnauthorized(error.message, requestToken, epoch);
+        }
+        return;
+      }
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      if (error instanceof ApiClientError && error.status === 403) {
+        setRetirementError("Forbidden: your account cannot retire this Site.");
+      } else if (error instanceof ApiClientError && error.code === "SITE_HAS_SURVEYS") {
+        setRetirementError(`This Site has linked Surveys and cannot be retired. ${error.message}`);
+      } else {
+        setRetirementError(error instanceof Error ? error.message : "Unable to retire this Site. Try again.");
+      }
+    } finally {
+      if (requestId.current === id) {
+        mutationPending.current = false;
+        if (isCurrentRequest(id, code, requestToken, epoch)) setIsRetiring(false);
+      }
+    }
+  }
+
+
   function cancelEditor() {
     if (isSaving || isLoadingEditor || isReloadingConflict) return;
     requestId.current += 1;
@@ -255,10 +302,21 @@ export function SiteDetailPanel({
             <button
               type="button"
               onClick={openEditor}
-              disabled={!token}
+              disabled={!token || isRetiring}
               className="mt-2 rounded-lg border border-[#0D6E6E]/40 bg-[#E7F1F2] px-2.5 py-1 text-xs font-semibold text-[#0D5555] hover:bg-[#D8E9EA] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
             >
               Edit Site
+            </button>
+          )}
+
+          {role === "admin" && detail && !editorOpen && (
+            <button
+              type="button"
+              onClick={retireSelectedSite}
+              disabled={!token || isRetiring || isSaving}
+              className="mt-2 rounded-lg border border-[#8F2F1B]/35 bg-[#FFF8F6] px-2.5 py-1 text-xs font-semibold text-[#702313] hover:bg-[#FBE8E3] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8F2F1B]"
+            >
+              Retire Site
             </button>
           )}
 
@@ -374,6 +432,18 @@ export function SiteDetailPanel({
             </div>
           )}
         </div>
+      )}
+
+      {retirementError && (
+        <p role="alert" className="mt-3 rounded-lg border border-[#E5B8AF] bg-[#FFF8F6] p-2.5 text-[#5E1E11]">
+          {retirementError}
+        </p>
+      )}
+
+      {isRetiring && (
+        <p role="status" aria-live="polite" className="mt-3 text-[#436066]">
+          Retiring Site…
+        </p>
       )}
 
       {successMessage && (

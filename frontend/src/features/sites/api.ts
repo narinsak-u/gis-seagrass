@@ -90,3 +90,21 @@ export async function renameSite({
   }
   return result.data;
 }
+
+export interface RetireSiteParams {
+  code: string;
+  token: string;
+  signal?: AbortSignal;
+}
+
+export async function retireSite({
+  code,
+  token,
+  signal,
+}: RetireSiteParams): Promise<void> {
+  await apiRequest<void>(`/sites/${encodeURIComponent(code)}`, {
+    method: "DELETE",
+    token,
+    signal,
+  });
+}
