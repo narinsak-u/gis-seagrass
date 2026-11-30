@@ -1,10 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-
-const accounts = {
-  viewer: { email: process.env.E2E_VIEWER_EMAIL!, password: process.env.E2E_VIEWER_PASSWORD! },
-  editor: { email: process.env.E2E_EDITOR_EMAIL!, password: process.env.E2E_EDITOR_PASSWORD! },
-  admin: { email: process.env.E2E_ADMIN_EMAIL!, password: process.env.E2E_ADMIN_PASSWORD! },
-} as const;
+import { signIn } from "./auth-helper";
 
 async function openWorkspace(page: Page) {
   await page.route("https://tiles.openfreemap.org/styles/liberty", (route) =>
@@ -18,27 +13,16 @@ async function openWorkspace(page: Page) {
   await expect(page.getByRole("region", { name: "Seagrass sites interactive map" })).toBeVisible();
 }
 
-async function signIn(page: Page, role: keyof typeof accounts) {
-  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email").fill(accounts[role].email);
-  await dialog.getByLabel("Password").fill(accounts[role].password);
-  const identity = page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith("/api/auth/me"),
-  );
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await identity).ok()).toBeTruthy();
-  await expect(page.getByTestId("auth-role")).toHaveText(role);
-}
-
 function thailandToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
 }
 
-test("admin creates a dated Survey and sees server validation and refreshed reads", async ({ page }) => {
-  test.setTimeout(90_000);
+test("admin creates a dated Survey and sees server validation and refreshed reads", async ({ page, request }) => {
   await openWorkspace(page);
-  await signIn(page, "admin");
+  const adminToken = await signIn(page, "admin");
+  let createdSurveyId: string | null = null;
+
+  try {
 
   const table = page.getByRole("table", { name: "Active sites in map view" });
   await page.getByRole("searchbox", { name: "Search sites" }).fill("TRG-001");
@@ -142,8 +126,9 @@ test("admin creates a dated Survey and sees server validation and refreshed read
   await form.getByRole("button", { name: "Save Survey" }).click();
   const created = await createResponse;
   expect(created.ok()).toBeTruthy();
-  const write = await created.json();
-  const labels: Record<string, string> = {
+    const write = await created.json();
+    createdSurveyId = String(write.id);
+    const labels: Record<string, string> = {
     very_good: "Very good",
     good: "Good",
     fair: "Fair",
@@ -166,7 +151,15 @@ test("admin creates a dated Survey and sees server validation and refreshed read
   await signIn(page, "viewer");
   await expect(detail.getByRole("button", { name: "Record Survey" })).toHaveCount(0);
   await expect(pointLayer).toContainText("plotted");
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await signIn(page, "editor");
-  await expect(detail.getByRole("button", { name: "Record Survey" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await signIn(page, "editor");
+    await expect(detail.getByRole("button", { name: "Record Survey" })).toHaveCount(0);
+  } finally {
+    if (createdSurveyId && adminToken) {
+      const cleanup = await request.delete(`/api/surveys/${createdSurveyId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(cleanup.status()).toBe(204);
+    }
+  }
 });

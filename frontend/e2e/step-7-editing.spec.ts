@@ -1,11 +1,6 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { signIn } from "./auth-helper";
 
-const accounts = {
-  viewer: { email: process.env.E2E_VIEWER_EMAIL!, password: process.env.E2E_VIEWER_PASSWORD! },
-  admin: { email: process.env.E2E_ADMIN_EMAIL!, password: process.env.E2E_ADMIN_PASSWORD! },
-} as const;
-
-type Role = keyof typeof accounts;
 const siteCode = "TRG-001";
 
 async function openWorkspace(page: Page) {
@@ -27,33 +22,7 @@ async function openWorkspace(page: Page) {
   return collection;
 }
 
-async function fillCredentials(dialog: Locator, role: Role) {
-  await dialog.getByLabel("Email").fill(accounts[role].email);
-  await dialog.getByLabel("Password").fill(accounts[role].password);
-}
-
-async function signIn(page: Page, role: Role): Promise<string> {
-  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
-  const dialog = page.getByRole("dialog");
-  await fillCredentials(dialog, role);
-  const loginResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith("/api/auth/login"),
-  );
-  const identityResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith("/api/auth/me"),
-  );
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  const login = await loginResponse;
-  expect(login.ok()).toBeTruthy();
-  const { access_token: token } = await login.json();
-  expect((await identityResponse).ok()).toBeTruthy();
-  await expect(page.getByTestId("auth-identity")).toBeVisible();
-  await expect(page.getByTestId("auth-role")).toHaveText(role);
-  return token;
-}
-
 test("admin can rename a selected Site and viewer retains read-only detail", async ({ page }) => {
-  test.setTimeout(90_000);
   const collection = await openWorkspace(page);
   expect(collection.features.some((feature: { properties: { code: string } }) =>
     feature.properties.code === siteCode,
@@ -190,7 +159,6 @@ test("Site-specific feedback clears when selection changes", async ({ page }) =>
 
 
 test("admin creates a Polygon Site and the saved geometry is returned by the API", async ({ page }) => {
-  test.setTimeout(90_000);
   const collection = await openWorkspace(page);
   const source = collection.features.find((feature: { geometry: { type: string } }) =>
     feature.geometry.type === "Polygon" || feature.geometry.type === "MultiPolygon",

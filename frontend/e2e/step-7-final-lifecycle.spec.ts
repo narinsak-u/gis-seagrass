@@ -1,10 +1,6 @@
-import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { signIn } from "./auth-helper";
 
-const accounts = {
-  viewer: { email: process.env.E2E_VIEWER_EMAIL!, password: process.env.E2E_VIEWER_PASSWORD! },
-  editor: { email: process.env.E2E_EDITOR_EMAIL!, password: process.env.E2E_EDITOR_PASSWORD! },
-  admin: { email: process.env.E2E_ADMIN_EMAIL!, password: process.env.E2E_ADMIN_PASSWORD! },
-} as const;
 const siteCode = "TRG-001";
 const editingActions = /^(Create Site|Record Survey|Edit Site|Edit boundary|Retire Site|Create Survey|Edit survey .*|Delete Survey dated .*)$/i;
 const siteGeometry = {
@@ -28,32 +24,12 @@ async function openWorkspace(page: Page) {
   await expect(page.getByRole("region", { name: "Seagrass sites interactive map" })).toBeVisible();
 }
 
-async function signIn(page: Page, role: keyof typeof accounts) {
-  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email").fill(accounts[role].email);
-  await dialog.getByLabel("Password").fill(accounts[role].password);
-  const identity = page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith("/api/auth/me"),
-  );
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await identity).ok()).toBeTruthy();
-  await expect(page.getByTestId("auth-role")).toHaveText(role);
-}
-
-async function apiToken(request: APIRequestContext, role: "viewer" | "editor") {
-  const response = await request.post("/api/auth/login", { data: accounts[role] });
-  expect(response.status()).toBe(200);
-  return (await response.json()).access_token as string;
-}
-
 async function expectNoEditingActions(page: Page, detail: Locator) {
   await expect(page.getByRole("button", { name: editingActions })).toHaveCount(0);
   await expect(detail.getByRole("button", { name: editingActions })).toHaveCount(0);
 }
 
 test("anonymous, viewer, and editor can browse but cannot edit Sites or Surveys", async ({ page, request }) => {
-  test.setTimeout(90_000);
   await openWorkspace(page);
   const table = page.getByRole("table", { name: "Active sites in map view" });
   await page.getByRole("searchbox", { name: "Search sites" }).fill(siteCode);
@@ -63,8 +39,7 @@ test("anonymous, viewer, and editor can browse but cannot edit Sites or Surveys"
   await expectNoEditingActions(page, detail);
   const surveyedOn = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
   for (const role of ["viewer", "editor"] as const) {
-    const token = await apiToken(request, role);
-    await signIn(page, role);
+    const token = await signIn(page, role);
     await expectNoEditingActions(page, detail);
     const headers = { Authorization: `Bearer ${token}` };
     const siteWrite = await request.post("/api/sites", { headers, data: siteGeometry });
@@ -86,7 +61,6 @@ test("anonymous, viewer, and editor can browse but cannot edit Sites or Surveys"
 });
 
 test("admin can use keyboard editing and recover from validation and server errors at 375px", async ({ page }) => {
-  test.setTimeout(90_000);
   await page.setViewportSize({ width: 375, height: 812 });
   await openWorkspace(page);
   const table = page.getByRole("table", { name: "Active sites in map view" });

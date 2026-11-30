@@ -1,12 +1,6 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { apiToken, ensureLoginQuota, signIn } from "./auth-helper";
 
-const accounts = {
-  viewer: { email: process.env.E2E_VIEWER_EMAIL!, password: process.env.E2E_VIEWER_PASSWORD! },
-  editor: { email: process.env.E2E_EDITOR_EMAIL!, password: process.env.E2E_EDITOR_PASSWORD! },
-  admin: { email: process.env.E2E_ADMIN_EMAIL!, password: process.env.E2E_ADMIN_PASSWORD! },
-} as const;
-
-type Role = keyof typeof accounts;
 const siteCode = "TRG-001";
 const surveyLocation = { lon: 99.538168, lat: 7.330521, species: ["TH"] };
 const statusLabels = {
@@ -29,28 +23,7 @@ async function openWorkspace(page: Page) {
   await expect(page.getByRole("region", { name: "Seagrass sites interactive map" })).toBeVisible();
 }
 
-async function signIn(page: Page, role: Role) {
-  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email").fill(accounts[role].email);
-  await dialog.getByLabel("Password").fill(accounts[role].password);
-  const identityResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith("/api/auth/me"),
-  );
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await identityResponse).ok()).toBeTruthy();
-  await expect(page.getByTestId("auth-role")).toHaveText(role);
-}
-
-async function apiToken(request: APIRequestContext, role: Role) {
-  const response = await request.post("/api/auth/login", { data: accounts[role] });
-  expect(response.status()).toBe(200);
-  return (await response.json()).access_token as string;
-}
-
-
 test("E7 Survey deletion confirms, preserves cancel, refreshes status and points, and denies non-admin roles", async ({ page, request }) => {
-  test.setTimeout(90_000);
   const adminToken = await apiToken(request, "admin");
   const editorToken = await apiToken(request, "editor");
   const viewerToken = await apiToken(request, "viewer");
@@ -71,8 +44,10 @@ test("E7 Survey deletion confirms, preserves cancel, refreshes status and points
   expect(created.status()).toBe(201);
   const survey = await created.json();
   const surveyId = String(survey.id);
+  let deleted = false;
 
-  for (const token of [editorToken, viewerToken]) {
+  try {
+    for (const token of [editorToken, viewerToken]) {
     const denied = await request.delete(`/api/surveys/${surveyId}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -108,11 +83,12 @@ test("E7 Survey deletion confirms, preserves cancel, refreshes status and points
       body: JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Expired session", details: {} } }),
     });
   });
-  const deleteResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === `/api/surveys/${surveyId}` && response.request().method() === "DELETE",
-  );
-  page.once("dialog", (dialog) => dialog.accept());
-  await surveyRow.getByRole("button", { name: `Delete Survey dated ${surveyedOn}` }).click();
+    const deleteResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/surveys/${surveyId}` && response.request().method() === "DELETE",
+    );
+    await ensureLoginQuota(1);
+    page.once("dialog", (dialog) => dialog.accept());
+    await surveyRow.getByRole("button", { name: `Delete Survey dated ${surveyedOn}` }).click();
   await deleteStarted;
   await page.getByRole("button", { name: "Sign out" }).click();
   await signIn(page, "viewer");
@@ -158,19 +134,27 @@ test("E7 Survey deletion confirms, preserves cancel, refreshes status and points
   const deletion = page.waitForResponse((response) =>
     response.request().method() === "DELETE" && new URL(response.url()).pathname === `/api/surveys/${surveyId}`,
   );
-  await surveyRow.getByRole("button", { name: `Delete Survey dated ${surveyedOn}` }).click();
-  expect((await deletion).status()).toBe(204);
-  const refreshedViewport = await viewportRefresh;
-  expect(refreshedViewport.ok()).toBeTruthy();
-  const refreshedFeature = (await refreshedViewport.json()).features.find(
-    (feature: { properties: { code: string } }) => feature.properties.code === siteCode,
-  );
-  expect(refreshedFeature.properties.siteStatus).toBe(before.properties.siteStatus);
-  await expect(surveyRow).toHaveCount(0);
-  await expect(detail.getByText(statusLabels[before.properties.siteStatus as keyof typeof statusLabels], { exact: true })).toBeVisible({ timeout: 15_000 });
-  const persisted = await request.get(`/api/sites/${siteCode}/surveys?page=1&pageSize=100`, {
-    headers: { Authorization: `Bearer ${adminToken}` },
-  });
-  expect(persisted.ok()).toBeTruthy();
-  expect((await persisted.json()).items.some((item: { id: string | number }) => String(item.id) === surveyId)).toBe(false);
+    await surveyRow.getByRole("button", { name: `Delete Survey dated ${surveyedOn}` }).click();
+    expect((await deletion).status()).toBe(204);
+    deleted = true;
+    const refreshedViewport = await viewportRefresh;
+    expect(refreshedViewport.ok()).toBeTruthy();
+    const refreshedFeature = (await refreshedViewport.json()).features.find(
+      (feature: { properties: { code: string } }) => feature.properties.code === siteCode,
+    );
+    expect(refreshedFeature.properties.siteStatus).toBe(before.properties.siteStatus);
+    await expect(surveyRow).toHaveCount(0);
+    await expect(detail.getByText(statusLabels[before.properties.siteStatus as keyof typeof statusLabels], { exact: true })).toBeVisible({ timeout: 15_000 });
+    const persisted = await request.get(`/api/sites/${siteCode}/surveys?page=1&pageSize=100`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    expect(persisted.ok()).toBeTruthy();
+    expect((await persisted.json()).items.some((item: { id: string | number }) => String(item.id) === surveyId)).toBe(false);
+  } finally {
+    if (!deleted) {
+      await request.delete(`/api/surveys/${surveyId}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+    }
+  }
 });

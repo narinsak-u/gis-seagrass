@@ -1,11 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { ensureLoginQuota, signIn } from "./auth-helper";
 
-const accounts = {
-  viewer: { email: process.env.E2E_VIEWER_EMAIL!, password: process.env.E2E_VIEWER_PASSWORD! },
-  admin: { email: process.env.E2E_ADMIN_EMAIL!, password: process.env.E2E_ADMIN_PASSWORD! },
-} as const;
-
-type Role = keyof typeof accounts;
 const siteCode = "TRG-001";
 
 async function openWorkspace(page: Page) {
@@ -26,19 +21,6 @@ async function openWorkspace(page: Page) {
     feature.properties.code === siteCode,
   )).toBeTruthy();
   await expect(page.getByRole("region", { name: "Seagrass sites interactive map" })).toBeVisible();
-}
-
-async function signIn(page: Page, role: Role) {
-  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email").fill(accounts[role].email);
-  await dialog.getByLabel("Password").fill(accounts[role].password);
-  const identityResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith("/api/auth/me"),
-  );
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await identityResponse).ok()).toBeTruthy();
-  await expect(page.getByTestId("auth-role")).toHaveText(role);
 }
 
 async function selectSite(page: Page) {
@@ -238,6 +220,7 @@ test("a stale 401 cannot sign out a newer session", async ({ page }) => {
     });
   });
 
+  await ensureLoginQuota(1);
   page.once("dialog", (dialog) => dialog.accept());
   const deleteResponse = page.waitForResponse((response) =>
     new URL(response.url()).pathname === `/api/sites/${siteCode}` && response.request().method() === "DELETE",

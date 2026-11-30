@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSurveyUpdate, initialSurveyEditValues } from "../survey-edit-form";
+import { buildSurveyUpdate, initialSurveyEditValues, surveyEditFormSchema } from "../survey-edit-form";
 import type { SurveyListItem } from "../types";
 
 const survey: SurveyListItem = {
@@ -68,5 +68,45 @@ describe("Survey edit form", () => {
     const result = buildSurveyUpdate(invalidValues, survey);
     expect(result.data).toBeNull();
     expect(result.errors).toHaveProperty(field);
+  });
+
+  it("validates parsed fields through surveyEditFormSchema", () => {
+    const parsed = surveyEditFormSchema.safeParse({
+      surveyedOn: "2025-04-01",
+      coverPercent: "68.25",
+      species: "THHE, CYMO",
+      note: "",
+      coordinates: { lon: "99.15", lat: "7.35" },
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data).toEqual({
+        surveyedOn: "2025-04-01",
+        coverPercent: 68.25,
+        species: ["THHE", "CYMO"],
+        note: null,
+        coordinates: { lon: 99.15, lat: 7.35 },
+      });
+    }
+    expect(
+      surveyEditFormSchema.safeParse({
+        surveyedOn: "2025-02-30",
+        coverPercent: "68.25",
+        species: "",
+        note: "",
+        coordinates: { lon: "181", lat: "7.35" },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("reports multiple simultaneous invalid fields", () => {
+    const result = buildSurveyUpdate({
+      ...values,
+      surveyedOn: "2025-02-30",
+      lon: "181",
+    }, survey);
+    expect(result.data).toBeNull();
+    expect(result.errors).toHaveProperty("surveyedOn");
+    expect(result.errors).toHaveProperty("coordinates");
   });
 });

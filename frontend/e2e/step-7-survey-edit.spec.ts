@@ -1,10 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { apiToken, signIn } from "./auth-helper";
 
-const accounts = {
-  viewer: { email: process.env.E2E_VIEWER_EMAIL!, password: process.env.E2E_VIEWER_PASSWORD! },
-  editor: { email: process.env.E2E_EDITOR_EMAIL!, password: process.env.E2E_EDITOR_PASSWORD! },
-  admin: { email: process.env.E2E_ADMIN_EMAIL!, password: process.env.E2E_ADMIN_PASSWORD! },
-} as const;
 const siteCode = "TRG-001";
 const siteStatusLabels: Record<string, string> = {
   very_good: "Very good",
@@ -27,31 +23,12 @@ async function openWorkspace(page: Page) {
   return response.json();
 }
 
-async function signIn(page: Page, role: keyof typeof accounts) {
-  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email").fill(accounts[role].email);
-  await dialog.getByLabel("Password").fill(accounts[role].password);
-  const identity = page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith("/api/auth/me"),
-  );
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await identity).ok()).toBeTruthy();
-  await expect(page.getByTestId("auth-role")).toHaveText(role);
-}
-
 async function selectSite(page: Page) {
   await page.getByRole("searchbox", { name: "Search sites" }).fill(siteCode);
   await page.getByRole("button", { name: new RegExp(`Select site ${siteCode}`) }).click();
   const history = page.getByTestId("survey-history-section");
   await expect(history.getByRole("list", { name: `Survey history for ${siteCode}` })).toBeVisible({ timeout: 15_000 });
   return history;
-}
-
-async function apiToken(request: APIRequestContext) {
-  const response = await request.post("/api/auth/login", { data: accounts.admin });
-  expect(response.status()).toBe(200);
-  return (await response.json()).access_token as string;
 }
 
 async function fetchHistory(request: APIRequestContext, token: string) {
@@ -97,8 +74,7 @@ test("only admins edit loaded Survey history and saved edits refresh history, st
       if (bounds.length === 4 && bounds.every(Number.isFinite)) viewportBbox = bounds;
     }
   });
-  test.setTimeout(90_000);
-  const token = await apiToken(request);
+  const token = await apiToken(request, "admin");
   const initialHistory = await fetchHistory(request, token);
   const original = initialHistory.items[0];
   expect(original).toBeTruthy();

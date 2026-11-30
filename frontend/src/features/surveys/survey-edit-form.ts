@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { UpdateSurveyInput } from "./api";
 import type { SurveyListItem } from "./types";
 
@@ -23,6 +24,7 @@ export function initialSurveyEditValues(item: SurveyListItem): SurveyEditFormVal
     lat: String(item.lat),
   };
 }
+
 function todayInThailand(): string {
   const parts = new Intl.DateTimeFormat("en", {
     timeZone: "Asia/Bangkok",
@@ -42,65 +44,109 @@ function isRealDate(value: string): boolean {
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
+const coordinatesSchema = z
+  .object({
+    lon: z.string(),
+    lat: z.string(),
+  })
+  .transform(({ lon, lat }, ctx) => {
+    const nextLon = Number(lon);
+    const nextLat = Number(lat);
+    if (
+      !lon.trim() ||
+      !lat.trim() ||
+      !Number.isFinite(nextLon) ||
+      !Number.isFinite(nextLat) ||
+      nextLon < -180 ||
+      nextLon > 180 ||
+      nextLat < -90 ||
+      nextLat > 90
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter valid longitude and latitude coordinates.",
+      });
+      return z.NEVER;
+    }
+    return { lon: nextLon, lat: nextLat };
+  });
+
+export const surveyEditFormSchema = z.object({
+  surveyedOn: z
+    .string()
+    .refine(isRealDate, "Enter a valid survey date.")
+    .refine(
+      (value) => value <= todayInThailand(),
+      "Survey date cannot be in the future (Thailand time).",
+    ),
+  coverPercent: z
+    .string()
+    .regex(
+      /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/,
+      "Enter cover from 0 to 100 with at most 2 decimal places.",
+    )
+    .transform(Number)
+    .pipe(
+      z
+        .number()
+        .finite()
+        .min(0, "Enter cover from 0 to 100 with at most 2 decimal places.")
+        .max(100, "Enter cover from 0 to 100 with at most 2 decimal places."),
+    ),
+  species: z.string().transform((value, ctx) => {
+    if (!value.trim()) return [] as string[];
+    const codes = value.split(",").map((code) => code.trim());
+    if (codes.some((code) => !/^[A-Za-z0-9_-]+$/.test(code))) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter species codes separated by commas.",
+      });
+      return z.NEVER;
+    }
+    return codes;
+  }),
+  note: z.string().transform((value) => (value === "" ? null : value)),
+  coordinates: coordinatesSchema,
+});
+
 export function buildSurveyUpdate(
   values: SurveyEditFormValues,
   item: SurveyListItem,
 ): { data: UpdateSurveyInput | null; errors: SurveyEditErrors } {
-  const errors: SurveyEditErrors = {};
-  if (!isRealDate(values.surveyedOn)) {
-    errors.surveyedOn = "Enter a valid survey date.";
-  } else if (values.surveyedOn > todayInThailand()) {
-    errors.surveyedOn = "Survey date cannot be in the future (Thailand time).";
-  }
+  const parsed = surveyEditFormSchema.safeParse({
+    surveyedOn: values.surveyedOn,
+    coverPercent: values.coverPercent,
+    species: values.species,
+    note: values.note,
+    coordinates: { lon: values.lon, lat: values.lat },
+  });
 
-  if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(values.coverPercent)) {
-    errors.coverPercent = "Enter cover from 0 to 100 with at most 2 decimal places.";
-  } else {
-    const cover = Number(values.coverPercent);
-    if (!Number.isFinite(cover) || cover < 0 || cover > 100) {
-      errors.coverPercent = "Enter cover from 0 to 100 with at most 2 decimal places.";
+  if (!parsed.success) {
+    const errors: SurveyEditErrors = {};
+    for (const issue of parsed.error.issues) {
+      const key = issue.path[0];
+      if (typeof key === "string" && !(key in errors)) {
+        errors[key as keyof SurveyEditErrors] = issue.message;
+      }
     }
+    return { data: null, errors };
   }
 
-  const speciesCodes = values.species.split(",").map((code) => code.trim());
-  if (values.species.trim() && speciesCodes.some((code) => !/^[A-Za-z0-9_-]+$/.test(code))) {
-    errors.species = "Enter species codes separated by commas.";
-  }
-
-  let lon: number | undefined;
-  let lat: number | undefined;
-  const nextLon = Number(values.lon);
-  const nextLat = Number(values.lat);
-  const lonChanged = !values.lon.trim() || !Number.isFinite(nextLon) || nextLon !== item.lon;
-  const latChanged = !values.lat.trim() || !Number.isFinite(nextLat) || nextLat !== item.lat;
-  if (lonChanged || latChanged) {
-    if (!values.lon.trim() || !values.lat.trim() || !Number.isFinite(nextLon) || !Number.isFinite(nextLat)
-      || nextLon < -180 || nextLon > 180 || nextLat < -90 || nextLat > 90) {
-      errors.coordinates = "Enter valid longitude and latitude coordinates.";
-    } else {
-      lon = nextLon;
-      lat = nextLat;
-    }
-  }
-
-  if (Object.keys(errors).length > 0) return { data: null, errors };
-
+  const { surveyedOn, coverPercent, species, note, coordinates } = parsed.data;
   const data: UpdateSurveyInput = {};
-  if (values.surveyedOn !== item.surveyed_on) data.surveyed_on = values.surveyedOn;
-  const cover = Number(values.coverPercent);
-  if (cover !== item.cover_percent) data.cover_percent = cover;
-  const species = values.species.trim() ? speciesCodes : [];
+  if (surveyedOn !== item.surveyed_on) data.surveyed_on = surveyedOn;
+  if (coverPercent !== item.cover_percent) data.cover_percent = coverPercent;
   if (species.length !== item.species.length || species.some((code, i) => code !== item.species[i])) {
     data.species = species;
   }
-  const note = values.note === "" ? null : values.note;
   if (note !== item.note) data.note = note;
-  if (lon !== undefined && lat !== undefined) {
-    data.lon = lon;
-    data.lat = lat;
+  if (coordinates.lon !== item.lon || coordinates.lat !== item.lat) {
+    data.lon = coordinates.lon;
+    data.lat = coordinates.lat;
   }
+
   return {
     data: Object.keys(data).length > 0 ? data : null,
-    errors,
+    errors: {},
   };
 }

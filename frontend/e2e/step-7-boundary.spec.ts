@@ -1,9 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-
-const accounts = {
-  viewer: { email: process.env.E2E_VIEWER_EMAIL!, password: process.env.E2E_VIEWER_PASSWORD! },
-  admin: { email: process.env.E2E_ADMIN_EMAIL!, password: process.env.E2E_ADMIN_PASSWORD! },
-} as const;
+import { signIn } from "./auth-helper";
 
 type Position = [number, number];
 type Polygon = { type: "Polygon"; coordinates: Position[][] };
@@ -22,22 +18,6 @@ async function openWorkspace(page: Page) {
   expect(response.ok()).toBeTruthy();
   await expect(page.getByRole("region", { name: "Seagrass sites interactive map" })).toBeVisible();
   return response.json();
-}
-
-async function signIn(page: Page, role: keyof typeof accounts) {
-  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email").fill(accounts[role].email);
-  await dialog.getByLabel("Password").fill(accounts[role].password);
-  const login = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === "/api/auth/login" && response.request().method() === "POST",
-  );
-  const identity = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/api/auth/me"));
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await identity).ok()).toBeTruthy();
-  const body = await (await login).json();
-  expect(body.access_token).toBeTruthy();
-  return body.access_token as string;
 }
 
 function pointToSegmentMeters(point: Position, start: Position, end: Position) {
@@ -99,7 +79,6 @@ function addSurveyHole(
 }
 
 test("boundary writes preserve Site versions and linked Survey distance in isolated PostGIS", async ({ page }) => {
-  test.setTimeout(90_000);
   const sites = await openWorkspace(page);
   const token = await signIn(page, "admin");
   let selected: { properties: { code: string; version: number }; geometry: BoundaryGeometry } | null = null;

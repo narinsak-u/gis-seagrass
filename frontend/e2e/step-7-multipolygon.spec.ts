@@ -1,12 +1,7 @@
 import { expect, test } from "@playwright/test";
-
-const admin = {
-  email: process.env.E2E_ADMIN_EMAIL!,
-  password: process.env.E2E_ADMIN_PASSWORD!,
-};
+import { signIn } from "./auth-helper";
 
 test("admin creates and reloads a disjoint MultiPolygon Site", async ({ page }) => {
-  test.setTimeout(90_000);
   await page.route("https://tiles.openfreemap.org/styles/liberty", (route) =>
     route.fulfill({
       contentType: "application/json",
@@ -27,16 +22,7 @@ test("admin creates and reloads a disjoint MultiPolygon Site", async ({ page }) 
     polygon[0].map(([longitude, latitude]) => `${longitude},${latitude}`).join("\n"),
   ).join("\n\n");
 
-  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Email").fill(admin.email);
-  await dialog.getByLabel("Password").fill(admin.password);
-  const identityResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname.endsWith("/api/auth/me"),
-  );
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  expect((await identityResponse).ok()).toBeTruthy();
-  await expect(page.getByTestId("auth-role")).toHaveText("admin");
+  await signIn(page, "admin");
 
   const create = page.getByRole("button", { name: "Create Site" });
   await create.click();
