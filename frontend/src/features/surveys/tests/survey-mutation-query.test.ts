@@ -12,8 +12,9 @@ describe("Survey mutation cache invalidation", () => {
     const anotherSession = surveyQueryKeys.history(5, "TRG-001", 10);
     const otherSite = surveyQueryKeys.history(4, "PAN-001", 10);
     const viewport = ["sites", "viewport", "bounds"] as const;
+    const dashboardSummary = ["dashboard", "summary", "all", "default", "default"] as const;
     for (const key of [affectedHistory, anotherPageSize, anotherSession, otherSite,
-      siteQueryKeys.detail("TRG-001"), siteQueryKeys.detail("PAN-001"), viewport]) {
+      siteQueryKeys.detail("TRG-001"), siteQueryKeys.detail("PAN-001"), viewport, dashboardSummary]) {
       client.setQueryData(key, {});
     }
 
@@ -23,6 +24,7 @@ describe("Survey mutation cache invalidation", () => {
     expect(client.getQueryState(anotherPageSize)?.isInvalidated).toBe(true);
     expect(client.getQueryState(siteQueryKeys.detail("TRG-001"))?.isInvalidated).toBe(true);
     expect(client.getQueryState(viewport)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(dashboardSummary)?.isInvalidated).toBe(true);
     expect(client.getQueryState(anotherSession)?.isInvalidated).toBe(false);
     expect(client.getQueryState(otherSite)?.isInvalidated).toBe(false);
     expect(client.getQueryState(siteQueryKeys.detail("PAN-001"))?.isInvalidated).toBe(false);

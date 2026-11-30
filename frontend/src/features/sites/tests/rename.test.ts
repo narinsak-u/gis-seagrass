@@ -213,16 +213,18 @@ describe("Polygon coordinate entry", () => {
 });
 
 describe("Site rename cache refresh", () => {
-  it("invalidates the selected detail and every active viewport result", async () => {
+  it("invalidates the selected detail, active viewport, and dashboard queries", async () => {
     const client = new QueryClient();
     client.setQueryData(siteQueryKeys.detail("TRG-001"), { properties: { name: "Old" } });
     client.setQueryData(["sites", "viewport", "99,6,100,8", undefined, "active"], []);
+    client.setQueryData(["dashboard", "summary", "all", "default", "default"], { activeSites: 1 });
     client.setQueryData(siteQueryKeys.detail("PAN-001"), { properties: { name: "Other" } });
 
     await invalidateSiteQueries(client, "TRG-001");
 
     expect(client.getQueryState(siteQueryKeys.detail("TRG-001"))?.isInvalidated).toBe(true);
     expect(client.getQueryState(["sites", "viewport", "99,6,100,8", undefined, "active"])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(["dashboard", "summary", "all", "default", "default"])?.isInvalidated).toBe(true);
     expect(client.getQueryState(siteQueryKeys.detail("PAN-001"))?.isInvalidated).toBe(false);
     client.clear();
   });

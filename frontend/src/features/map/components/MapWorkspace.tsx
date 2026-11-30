@@ -23,6 +23,7 @@ import {
   type ViewportSitesState,
 } from "@/src/features/sites/viewport";
 import type { SurveyPointFeatureCollection } from "@/src/features/surveys/types";
+import { AppHeader } from "@/src/features/shared/components/AppHeader";
 import { SeagrassMap } from "./SeagrassMap";
 import { MapWorkspaceStatus } from "./MapWorkspaceStatus";
 
@@ -199,28 +200,9 @@ export function MapWorkspace({
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#EEF4F5] text-[#0F292E]">
-      <header className="z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-[#CFDDE0] bg-[#FAFCFC] px-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0B6E4F] text-white"
-          >
-            <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.75">
-              <path
-                d="M10 17V9m0 0C10 5.5 7.5 3.5 5 3c0 3 1.5 5.5 5 6zm0 0c0-3 2-5.5 5-6 0 3-1.5 5.5-5 6zm-4 8h8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
-          <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold tracking-tight text-[#0F292E] sm:text-base">
-              Seagrass Monitoring
-            </h1>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
+      <AppHeader
+        activeRoute="map"
+        actions={
           <button
             type="button"
             onClick={handleResetView}
@@ -228,9 +210,9 @@ export function MapWorkspace({
           >
             Reset view
           </button>
-          {headerActions}
-        </div>
-      </header>
+        }
+        headerActions={headerActions}
+      />
 
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <section
