@@ -2,6 +2,7 @@ import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { AuthModule } from './auth/auth.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { ExportsModule } from './exports/exports.module';
 import type { DatabaseProvider } from './platform/database';
 import { DatabaseModule } from './platform/database/database.module';
 import { PlatformModule } from './platform/platform.module';
@@ -21,6 +22,7 @@ export class AppModule {
         PlatformModule.register(databaseModule),
         authModule,
         DashboardModule.register(databaseModule),
+        ExportsModule.register(databaseModule, authModule),
         SitesModule.register(databaseModule, authModule, siteSurveyModule),
         SurveysModule.register(databaseModule, authModule, siteSurveyModule),
       ],
