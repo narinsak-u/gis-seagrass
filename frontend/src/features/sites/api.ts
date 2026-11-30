@@ -63,7 +63,7 @@ export async function fetchSiteDetail({
 export interface CreateSiteParams {
   code: string;
   name: string;
-  geometry: Extract<SiteGeometry, { type: "Polygon" }>;
+  geometry: SiteGeometry;
   token: string;
   signal?: AbortSignal;
 }
@@ -78,9 +78,6 @@ export async function createSite({
   const validatedCode = z.string().trim().min(1, "Enter a Site code.").parse(code);
   const validatedName = siteNameSchema.parse(name);
   const validatedGeometry = geometrySchema.parse(geometry);
-  if (validatedGeometry.type !== "Polygon") {
-    throw new TypeError("A new Site must have Polygon geometry.");
-  }
 
   const payload = await apiRequest<unknown>("/sites", {
     method: "POST",
