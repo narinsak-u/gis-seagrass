@@ -1,10 +1,16 @@
-import { IsOptional, IsString, Matches } from 'class-validator';
+import { Allow, IsOptional, IsString, Matches } from 'class-validator';
 
 export class ExportProvinceQueryDto {
   @IsOptional()
   @IsString()
   @Matches(/^\d{2}$/)
   province?: string;
+}
+
+export class ExportSitesGeoJsonQueryDto extends ExportProvinceQueryDto {
+  @IsOptional()
+  @Allow()
+  bbox?: string;
 }
 
 export class ExportSurveysQueryDto extends ExportProvinceQueryDto {

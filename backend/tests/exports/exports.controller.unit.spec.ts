@@ -5,12 +5,20 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AuthGuard, type ActorRole, type AuthenticatedActor } from '../../src/auth/auth.module';
 import { AuthService } from '../../src/auth/application/auth.service';
 import { ExportQueries } from '../../src/exports/application/export-queries';
-import type { ExportReadRepository, SiteCsvExportRow, SurveyCsvExportRow } from '../../src/exports/application/export-read.repository';
+import type {
+  ExportReadRepository,
+  SiteCsvExportRow,
+  SiteGeoJsonExportFilters,
+  SiteGeoJsonExportRow,
+  SurveyCsvExportRow,
+} from '../../src/exports/application/export-read.repository';
 import { ExportsController } from '../../src/exports/presentation/exports.controller';
 import { ApiErrorFilter } from '../../src/platform/errors/error.filter';
 
 let siteRowsOverride: SiteCsvExportRow[] | null = null;
 let surveyRowsOverride: SurveyCsvExportRow[] | null = null;
+let siteGeoJsonRowsOverride: SiteGeoJsonExportRow[] | null = null;
+let lastGeoJsonFilters: SiteGeoJsonExportFilters | null = null;
 
 const stubRepository: ExportReadRepository = {
   listSitesForCsv: async (province) => {
@@ -38,6 +46,25 @@ const stubRepository: ExportReadRepository = {
         lon: 98.9,
         lat: 8.05,
         species: ['TH', 'CS'],
+      },
+    ];
+  },
+  listSitesForGeoJson: async (filters) => {
+    lastGeoJsonFilters = filters;
+    if (siteGeoJsonRowsOverride) return siteGeoJsonRowsOverride;
+    if (filters.province === '99') return [];
+    return [
+      {
+        code: 'S-01',
+        name: 'อ่าว "กระบี่"',
+        province_code: '81',
+        area_rai: 12.34,
+        version: 1,
+        coverPercentages: [80],
+        geometry: {
+          type: 'MultiPolygon',
+          coordinates: [[[[98.9, 8.05], [99.0, 8.05], [99.0, 8.15], [98.9, 8.15], [98.9, 8.05]]]],
+        },
       },
     ];
   },
@@ -228,18 +255,121 @@ test('Swagger document exposes CSV export operations, parameters, auth, and erro
 
   expect(Object.keys(paths).sort()).toStrictEqual([
     '/exports/sites.csv',
+    '/exports/sites.geojson',
     '/exports/surveys.csv',
   ]);
   expect(new Set(paths['/exports/sites.csv']?.get?.parameters?.map((p) => p.name))).toStrictEqual(new Set(['province']));
   expect(paths['/exports/sites.csv']?.get?.security).toBeUndefined();
+  expect(new Set(paths['/exports/sites.geojson']?.get?.parameters?.map((p) => p.name))).toStrictEqual(new Set(['bbox', 'province']));
+  expect(paths['/exports/sites.geojson']?.get?.security).toBeUndefined();
   expect(new Set(paths['/exports/surveys.csv']?.get?.parameters?.map((p) => p.name))).toStrictEqual(new Set(['province', 'from', 'to']));
   expect(paths['/exports/surveys.csv']?.get?.security).toStrictEqual([{ 'access-token': [] }]);
 
   for (const status of ['200', '400', '413', '500']) {
     expect(paths['/exports/sites.csv']?.get?.responses?.[status]).toBeTruthy();
+    expect(paths['/exports/sites.geojson']?.get?.responses?.[status]).toBeTruthy();
     expect(paths['/exports/surveys.csv']?.get?.responses?.[status]).toBeTruthy();
   }
   expect(paths['/exports/surveys.csv']?.get?.responses?.['401']).toBeTruthy();
   expect(paths['/exports/surveys.csv']?.get?.responses?.['403']).toBeTruthy();
   expect(document.components?.schemas?.ApiErrorEnvelope).toBeTruthy();
+});
+
+test('GET /exports/sites.geojson returns public FeatureCollection with application/geo+json and safe attachment filename', async () => {
+  siteGeoJsonRowsOverride = null;
+  lastGeoJsonFilters = null;
+
+  const byProvince = await fetch(`${origin}/exports/sites.geojson?province=81`);
+  expect(byProvince.status).toBe(200);
+  expect(byProvince.headers.get('content-type')).toBe('application/geo+json; charset=utf-8');
+  expect(byProvince.headers.get('content-disposition')).toBe('attachment; filename="sites-81.geojson"');
+  expect(lastGeoJsonFilters).toStrictEqual({ bbox: undefined, province: '81' });
+  expect(await byProvince.json()).toStrictEqual({
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        geometry: {
+          type: 'MultiPolygon',
+          coordinates: [[[[98.9, 8.05], [99.0, 8.05], [99.0, 8.15], [98.9, 8.15], [98.9, 8.05]]]],
+        },
+        properties: {
+          code: 'S-01',
+          name: 'อ่าว "กระบี่"',
+          province_code: '81',
+          area_rai: 12.34,
+          version: 1,
+          siteStatus: 'very_good',
+        },
+      },
+    ],
+  });
+
+  const byBbox = await fetch(`${origin}/exports/sites.geojson?bbox=98.8,8.0,99.1,8.2`);
+  expect(byBbox.status).toBe(200);
+  expect(byBbox.headers.get('content-type')).toBe('application/geo+json; charset=utf-8');
+  expect(byBbox.headers.get('content-disposition')).toBe('attachment; filename="sites.geojson"');
+  expect(lastGeoJsonFilters).toStrictEqual({ bbox: [98.8, 8.0, 99.1, 8.2], province: undefined });
+
+  const combined = await fetch(`${origin}/exports/sites.geojson?bbox=98.8,8.0,99.1,8.2&province=81`);
+  expect(combined.status).toBe(200);
+  expect(combined.headers.get('content-disposition')).toBe('attachment; filename="sites-81.geojson"');
+  expect(lastGeoJsonFilters).toStrictEqual({ bbox: [98.8, 8.0, 99.1, 8.2], province: '81' });
+});
+
+test('GET /exports/sites.geojson rejects unscoped, invalid bbox/province, and >2,000 Features before setting attachment headers', async () => {
+  siteGeoJsonRowsOverride = null;
+
+  for (const path of [
+    '/exports/sites.geojson',
+    '/exports/sites.geojson?province=8',
+    '/exports/sites.geojson?province=AB',
+    '/exports/sites.geojson?province=',
+    '/exports/sites.geojson?province=81&unknown=1',
+  ]) {
+    const res = await fetch(`${origin}${path}`);
+    expect(res.status, `expected 400 VALIDATION_ERROR for ${path}`).toBe(400);
+    expect(res.headers.get('content-disposition')).toBeNull();
+    expect(await res.json()).toStrictEqual({
+      error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: {} },
+    });
+  }
+
+  for (const path of [
+    '/exports/sites.geojson?bbox=',
+    '/exports/sites.geojson?bbox=&province=81',
+    '/exports/sites.geojson?bbox=100,10,102',
+    '/exports/sites.geojson?bbox=100,10,NaN,11',
+    '/exports/sites.geojson?bbox=-181,10,102,11',
+    '/exports/sites.geojson?bbox=100,10,100,11',
+    '/exports/sites.geojson?bbox=101,10,100,11&province=81',
+  ]) {
+    const res = await fetch(`${origin}${path}`);
+    expect(res.status, `expected 400 INVALID_BBOX for ${path}`).toBe(400);
+    expect(res.headers.get('content-disposition')).toBeNull();
+    expect(await res.json()).toMatchObject({
+      error: { code: 'INVALID_BBOX' },
+    });
+  }
+
+  siteGeoJsonRowsOverride = Array.from({ length: 2_001 }, (_, i) => ({
+    code: `S-${i}`,
+    name: `Site ${i}`,
+    province_code: '81',
+    area_rai: 1,
+    version: 1,
+    coverPercentages: [],
+    geometry: {
+      type: 'MultiPolygon',
+      coordinates: [[[[98.9, 8.05], [99.0, 8.05], [99.0, 8.15], [98.9, 8.15], [98.9, 8.05]]]],
+    },
+  }));
+  const overflow = await fetch(`${origin}/exports/sites.geojson?province=81`);
+  expect(overflow.status).toBe(413);
+  expect(overflow.headers.get('content-type')).toContain('application/json');
+  expect(overflow.headers.get('content-disposition')).toBeNull();
+  expect(await overflow.json()).toStrictEqual({
+    error: { code: 'EXPORT_LIMIT_EXCEEDED', message: 'Export limit exceeded', details: { limit: 2_000 } },
+  });
+  siteGeoJsonRowsOverride = null;
 });

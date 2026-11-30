@@ -333,9 +333,107 @@ integration('GET /exports/*.csv returns 400 VALIDATION_ERROR on bad params and 4
   expect(JSON.parse(surveysOverflow.text)).toStrictEqual({
     error: { code: 'EXPORT_LIMIT_EXCEEDED', message: 'Export limit exceeded', details: { limit: 10_000 } },
   });
+
+  const geoJsonProvinceOverflow = await fetchRaw(`/exports/sites.geojson?province=${provinceCodes[2]}`);
+  expect(geoJsonProvinceOverflow.status).toBe(413);
+  expect(geoJsonProvinceOverflow.headers.get('content-disposition')).toBeNull();
+  expect(geoJsonProvinceOverflow.headers.get('content-type')).toContain('application/json');
+  expect(JSON.parse(geoJsonProvinceOverflow.text)).toStrictEqual({
+    error: { code: 'EXPORT_LIMIT_EXCEEDED', message: 'Export limit exceeded', details: { limit: 2_000 } },
+  });
+
+  const geoJsonBboxOverflow = await fetchRaw('/exports/sites.geojson?bbox=102.15,10.15,102.16,10.16');
+  expect(geoJsonBboxOverflow.status).toBe(413);
+  expect(geoJsonBboxOverflow.headers.get('content-disposition')).toBeNull();
+  expect(JSON.parse(geoJsonBboxOverflow.text)).toStrictEqual({
+    error: { code: 'EXPORT_LIMIT_EXCEEDED', message: 'Export limit exceeded', details: { limit: 2_000 } },
+  });
 });
 
-integration('Swagger OpenAPI document exposes CSV export paths and error envelopes', async () => {
+integration('GET /exports/sites.geojson filters by province, bbox, and combined scope, preserves [lon, lat], and rejects invalid params', async () => {
+  const unscoped = await fetchRaw('/exports/sites.geojson');
+  expect(unscoped.status).toBe(400);
+  expect(unscoped.headers.get('content-disposition')).toBeNull();
+  expect(JSON.parse(unscoped.text)).toStrictEqual({
+    error: { code: 'VALIDATION_ERROR', message: 'Validation failed', details: {} },
+  });
+
+  for (const query of ['?bbox=bad', `?bbox=100,10,100,11&province=${provinceCodes[0]}`, '?bbox=']) {
+    const badBbox = await fetchRaw(`/exports/sites.geojson${query}`);
+    expect(badBbox.status, query).toBe(400);
+    expect(badBbox.headers.get('content-disposition')).toBeNull();
+    expect((JSON.parse(badBbox.text) as { error: { code: string } }).error.code, query).toBe('INVALID_BBOX');
+  }
+
+  const byProvince = await fetchRaw(`/exports/sites.geojson?province=${provinceCodes[0]}`);
+  expect(byProvince.status).toBe(200);
+  expect(byProvince.headers.get('content-type')).toBe('application/geo+json; charset=utf-8');
+  expect(byProvince.headers.get('content-disposition')).toBe(`attachment; filename="sites-${provinceCodes[0]}.geojson"`);
+  expect(byProvince.text).not.toContain(siteCodes[3]);
+  expect(byProvince.text).not.toContain(userIds.admin);
+
+  const provinceCollection = JSON.parse(byProvince.text) as {
+    type: string;
+    features: Array<{
+      type: string;
+      geometry: { type: string; coordinates: number[][][][] };
+      properties: Record<string, unknown>;
+    }>;
+  };
+  expect(provinceCollection.type).toBe('FeatureCollection');
+
+  const expectedOrder = (
+    await pool!.query<{ code: string }>(
+      'SELECT code FROM sites WHERE province_code = $1 AND deleted_at IS NULL ORDER BY code ASC',
+      [provinceCodes[0]],
+    )
+  ).rows.map((row) => row.code);
+  expect(provinceCollection.features.map((f) => f.properties.code)).toStrictEqual(expectedOrder);
+
+  const firstFeature = provinceCollection.features.find((f) => f.properties.code === siteCodes[0]);
+  expect(firstFeature).toStrictEqual({
+    type: 'Feature',
+    geometry: {
+      type: 'MultiPolygon',
+      coordinates: [[[[100.1, 10.1], [100.2, 10.1], [100.2, 10.2], [100.1, 10.2], [100.1, 10.1]]]],
+    },
+    properties: {
+      code: siteCodes[0],
+      name: 'อ่าว "กระบี่", 1',
+      province_code: provinceCodes[0],
+      area_rai: 10.25,
+      version: 2,
+      siteStatus: 'very_good',
+    },
+  });
+
+  // BBOX-only: boundary contact at 100.2 with siteCodes[0] and overlap with siteCodes[1], excluding siteCodes[2] (>=100.3)
+  const byBbox = await fetchRaw('/exports/sites.geojson?bbox=100.2,10.1,100.25,10.2');
+  expect(byBbox.status).toBe(200);
+  expect(byBbox.headers.get('content-type')).toBe('application/geo+json; charset=utf-8');
+  expect(byBbox.headers.get('content-disposition')).toBe('attachment; filename="sites.geojson"');
+  const bboxCollection = JSON.parse(byBbox.text) as typeof provinceCollection;
+  expect(new Set(bboxCollection.features.map((f) => f.properties.code))).toStrictEqual(new Set([siteCodes[0], siteCodes[1]]));
+
+  // Combined bbox + province filters out provinceCodes[0] sites inside bbox
+  const combined = await fetchRaw(`/exports/sites.geojson?bbox=100,10,102,11&province=${provinceCodes[1]}`);
+  expect(combined.status).toBe(200);
+  expect(combined.headers.get('content-disposition')).toBe(`attachment; filename="sites-${provinceCodes[1]}.geojson"`);
+  const combinedCollection = JSON.parse(combined.text) as typeof provinceCollection;
+  expect(combinedCollection.features.map((f) => f.properties.code)).toStrictEqual([siteCodes[4]]);
+
+  // Soft-deleted site inside bbox is excluded
+  const retiredBbox = await fetchRaw('/exports/sites.geojson?bbox=100.41,10.11,100.49,10.19');
+  expect(retiredBbox.status).toBe(200);
+  expect((JSON.parse(retiredBbox.text) as typeof provinceCollection).features).toStrictEqual([]);
+
+  // Valid unknown 2-digit province returns empty FeatureCollection
+  const emptyProvince = await fetchRaw(`/exports/sites.geojson?province=${unknownProvince}`);
+  expect(emptyProvince.status).toBe(200);
+  expect(JSON.parse(emptyProvince.text)).toStrictEqual({ type: 'FeatureCollection', features: [] });
+});
+
+integration('Swagger OpenAPI document exposes CSV and GeoJSON export paths and error envelopes', async () => {
   const res = await fetchRaw('/docs-json');
   expect(res.status).toBe(200);
   const document = JSON.parse(res.text) as {
@@ -350,14 +448,19 @@ integration('Swagger OpenAPI document exposes CSV export paths and error envelop
 
   const sitesOp = document.paths['/exports/sites.csv']?.get;
   const surveysOp = document.paths['/exports/surveys.csv']?.get;
-  expect(sitesOp && surveysOp).toBeTruthy();
+  const geoJsonOp = document.paths['/exports/sites.geojson']?.get;
+  expect(sitesOp && surveysOp && geoJsonOp).toBeTruthy();
   expect(new Set(sitesOp?.parameters?.map((p) => p.name))).toStrictEqual(new Set(['province']));
   expect(sitesOp?.security).toBeUndefined();
+  expect(new Set(geoJsonOp?.parameters?.map((p) => p.name))).toStrictEqual(new Set(['bbox', 'province']));
+  expect(geoJsonOp?.security).toBeUndefined();
+  expect(geoJsonOp?.responses?.['200']?.content?.['application/geo+json']).toBeTruthy();
   expect(new Set(surveysOp?.parameters?.map((p) => p.name))).toStrictEqual(new Set(['province', 'from', 'to']));
   expect(surveysOp?.security).toStrictEqual([{ 'access-token': [] }]);
 
   for (const status of ['400', '413', '500']) {
     expect(sitesOp?.responses?.[status]?.content?.['application/json']?.schema?.$ref).toBe('#/components/schemas/ApiErrorEnvelope');
+    expect(geoJsonOp?.responses?.[status]?.content?.['application/json']?.schema?.$ref).toBe('#/components/schemas/ApiErrorEnvelope');
     expect(surveysOp?.responses?.[status]?.content?.['application/json']?.schema?.$ref).toBe('#/components/schemas/ApiErrorEnvelope');
   }
   expect(surveysOp?.responses?.['401']?.content?.['application/json']?.schema?.$ref).toBe('#/components/schemas/ApiErrorEnvelope');
