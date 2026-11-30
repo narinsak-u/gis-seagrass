@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiClient } from "@/src/lib/api";
-import { fetchSiteSurveys } from "../api";
+import { ApiClientError, apiClient } from "@/src/lib/api";
+import { fetchSiteSurveys, updateSurvey, deleteSurvey } from "../api";
 import {
   buildSurveyPointCollection,
   isAuthorizedSurveyRole,
@@ -146,3 +146,90 @@ describe("fetchSiteSurveys", () => {
     });
   });
 });
+
+describe("updateSurvey", () => {
+  const response = {
+    id: "12",
+    lon: 99.15,
+    lat: 7.35,
+    surveyed_on: "2025-04-01",
+    cover_percent: 70.25,
+    species: [],
+    note: null,
+    siteStatus: "good",
+  };
+
+  it("sends a partial PATCH with the explicit token and parses the write response", async () => {
+    const request = vi.spyOn(apiClient, "request").mockResolvedValue({
+      status: 200,
+      data: response,
+    } as never);
+
+    await expect(updateSurvey({
+      id: "12",
+      data: { note: null, species: [] },
+      token: "jwt-secret-token",
+    })).resolves.toEqual(response);
+
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      url: "/surveys/12",
+      method: "PATCH",
+      data: { note: null, species: [] },
+      headers: { Authorization: "Bearer jwt-secret-token" },
+    }));
+  });
+
+  it("rejects an invalid Survey write response", async () => {
+    vi.spyOn(apiClient, "request").mockResolvedValue({
+      status: 200,
+      data: { ...response, siteStatus: "unknown" },
+    } as never);
+    await expect(updateSurvey({
+      id: "12",
+      data: { cover_percent: 70.25 },
+      token: "some-token",
+    })).rejects.toMatchObject({ code: "INVALID_API_RESPONSE" });
+  });
+});
+describe("deleteSurvey", () => {
+  it("sends an authenticated DELETE and accepts the empty 204 response", async () => {
+    const controller = new AbortController();
+    const request = vi.spyOn(apiClient, "request").mockResolvedValue({
+      status: 204,
+      data: undefined,
+    } as never);
+
+    await expect(deleteSurvey({
+      id: "survey/one",
+      token: "current-session-token",
+      signal: controller.signal,
+    })).resolves.toBeUndefined();
+
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      url: "/surveys/survey%2Fone",
+      method: "DELETE",
+      signal: controller.signal,
+      headers: { Authorization: "Bearer current-session-token" },
+    }));
+  });
+
+  it.each([
+    [401, "UNAUTHORIZED"],
+    [403, "FORBIDDEN"],
+  ])("preserves HTTP %i errors", async (status, code) => {
+    vi.spyOn(apiClient, "request").mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status,
+        data: { error: { code, message: "Survey cannot be deleted", details: {} } },
+      },
+    });
+
+    await expect(deleteSurvey({ id: "survey-1", token: "token" })).rejects.toMatchObject({
+      status,
+      code,
+      message: "Survey cannot be deleted",
+    } satisfies Partial<ApiClientError>);
+  });
+});
+
