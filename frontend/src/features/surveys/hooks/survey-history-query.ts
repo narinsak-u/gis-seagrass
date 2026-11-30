@@ -1,4 +1,4 @@
-import { infiniteQueryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
 import { ApiClientError } from "@/src/lib/api";
 import { fetchSiteSurveys } from "../api";
 
@@ -7,6 +7,16 @@ export const surveyQueryKeys = {
   history: (sessionEpoch: number, siteCode: string, pageSize: number) =>
     ["surveys", "history", sessionEpoch, siteCode, pageSize] as const,
 };
+
+export function invalidateSurveyHistoryQueries(
+  client: QueryClient,
+  sessionEpoch: number,
+  siteCode: string,
+) {
+  return client.invalidateQueries({
+    queryKey: ["surveys", "history", sessionEpoch, siteCode],
+  });
+}
 
 export function surveyHistoryQueryOptions(
   code: string,

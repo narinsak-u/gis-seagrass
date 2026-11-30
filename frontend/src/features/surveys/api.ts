@@ -1,6 +1,6 @@
 import { apiRequest, ApiClientError } from "@/src/lib/api";
 import { DEFAULT_SURVEY_PAGE_SIZE, type SurveyPageResponse } from "./types";
-import { surveyPageSchema } from "./schema";
+import { surveyPageSchema, surveyWriteResponseSchema, type SurveyWriteResponse } from "./schema";
 
 export interface FetchSiteSurveysParams {
   code: string;
@@ -27,6 +27,39 @@ export async function fetchSiteSurveys({
       0,
       "INVALID_API_RESPONSE",
       "The API returned an invalid Survey page response",
+    );
+  }
+  return result.data;
+}
+
+export interface CreateSiteSurveyInput {
+  lon: number;
+  lat: number;
+  surveyed_on: string;
+  cover_percent: number;
+  species: string[];
+  note: string | null;
+}
+
+export async function createSiteSurvey({
+  code,
+  token,
+  survey,
+}: {
+  code: string;
+  token: string;
+  survey: CreateSiteSurveyInput;
+}): Promise<SurveyWriteResponse> {
+  const payload = await apiRequest<unknown>(
+    `/sites/${encodeURIComponent(code)}/surveys`,
+    { method: "POST", data: survey, token },
+  );
+  const result = surveyWriteResponseSchema.safeParse(payload);
+  if (!result.success) {
+    throw new ApiClientError(
+      0,
+      "INVALID_API_RESPONSE",
+      "The API returned an invalid Survey write response",
     );
   }
   return result.data;

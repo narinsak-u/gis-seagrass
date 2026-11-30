@@ -1,7 +1,7 @@
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/src/lib/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { surveyHistoryQueryOptions } from "../hooks/survey-history-query";
+import { invalidateSurveyHistoryQueries, surveyHistoryQueryOptions } from "../hooks/survey-history-query";
 import { mergeSurveyHistoryItems, type SurveyListItem } from "../types";
 afterEach(() => vi.restoreAllMocks());
 
@@ -25,7 +25,22 @@ describe("Survey history query", () => {
     expect(surveyHistoryQueryOptions(
       "TRG-001", "first-token", 2, 20,
     ).queryKey).not.toEqual(firstKey);
+
   });
+  it("invalidates only the current session's Site history after a write", async () => {
+    const client = new QueryClient();
+    const currentKey = ["surveys", "history", 3, "TRG-001", 10] as const;
+    const otherSessionKey = ["surveys", "history", 4, "TRG-001", 10] as const;
+    client.setQueryData(currentKey, { pages: [], pageParams: [] });
+    client.setQueryData(otherSessionKey, { pages: [], pageParams: [] });
+
+    await invalidateSurveyHistoryQueries(client, 3, "TRG-001");
+
+    expect(client.getQueryState(currentKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(otherSessionKey)?.isInvalidated).toBe(false);
+    client.clear();
+  });
+
 
   it("loads response pages in order and follows response pagination metadata", async () => {
     const requestedPages: number[] = [];

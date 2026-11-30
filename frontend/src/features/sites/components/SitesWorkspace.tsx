@@ -8,12 +8,18 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type * as maplibregl from "maplibre-gl";
+import { ApiClientError } from "@/src/lib/api";
 import { useAuthStore } from "@/src/features/auth/auth-store";
 import { MapWorkspace } from "@/src/features/map/components/MapWorkspace";
 import type { ProvinceFeature } from "@/src/features/provinces/types";
+import { SurveyCreateForm } from "@/src/features/surveys/components/SurveyCreateForm";
+import { createSiteSurvey, type CreateSiteSurveyInput } from "@/src/features/surveys/api";
 import { SurveyHistorySection } from "@/src/features/surveys/components/SurveyHistorySection";
 import { useSurveyHistory } from "@/src/features/surveys/hooks/useSurveyHistory";
+import { invalidateSurveyHistoryQueries } from "@/src/features/surveys/hooks/survey-history-query";
+import { invalidateSiteQueries } from "../hooks/site-detail-query";
 import { useSiteDetail } from "../hooks/useSiteDetail";
 import {
   computeSiteBounds,
@@ -34,7 +40,6 @@ import type { BboxBounds, SiteDetailFeature, SiteFeature } from "../types";
 import type { ViewportSitesState } from "../viewport";
 import { useSitesWorkspaceStore } from "../state/workspace-store";
 import { SiteCreateControl } from "./SiteCreateControl";
-
 
 export interface SitesWorkspaceProps {
   /** Extension slot for Ticket 04 authentication controls. */
@@ -102,6 +107,14 @@ export function SitesWorkspace({
   const [isMobilePanelOpen, setIsMobilePanelOpen] = useState(true);
   const [isEditingBoundary, setIsEditingBoundary] = useState(false);
   const [isBoundarySaving, setIsBoundarySaving] = useState(false);
+  const [isCreatingSurvey, setIsCreatingSurvey] = useState(false);
+  const [isSurveySaving, setIsSurveySaving] = useState(false);
+  const [surveyCreateError, setSurveyCreateError] = useState<string | null>(null);
+  const [surveyCreateSuccess, setSurveyCreateSuccess] = useState(false);
+  const [surveyPointPlacementActive, setSurveyPointPlacementActive] = useState(false);
+  const [surveyMapCoordinates, setSurveyMapCoordinates] = useState<[number, number] | null>(null);
+  const surveyRequestId = useRef(0);
+  const queryClient = useQueryClient();
 
   const { state: detailState, retry: retryDetail } = useSiteDetail(selectedSiteCode);
   const {
@@ -116,6 +129,15 @@ export function SitesWorkspace({
     onUnauthorized: (message, requestToken, expectedEpoch) =>
       handleUnauthorized(message, requestToken, expectedEpoch),
   });
+  useEffect(() => {
+    surveyRequestId.current += 1;
+    setIsCreatingSurvey(false);
+    setIsSurveySaving(false);
+    setSurveyCreateError(null);
+    setSurveyCreateSuccess(false);
+    setSurveyPointPlacementActive(false);
+    setSurveyMapCoordinates(null);
+  }, [selectedSiteCode, token, sessionEpoch, user?.role]);
 
   const mapRef = useRef<maplibregl.Map | null>(null);
   const onSelectedSiteChangeRef = useRef(onSelectedSiteChange);
@@ -295,22 +317,133 @@ export function SitesWorkspace({
   const handleRequestSignIn = useCallback(() => {
     setSignInOpen(true);
   }, [setSignInOpen]);
+  const handleStartMapPlacement = useCallback(() => {
+    setSurveyMapCoordinates(null);
+    setSurveyPointPlacementActive(true);
+  }, []);
+  const handleCancelMapPlacement = useCallback(() => {
+    setSurveyPointPlacementActive(false);
+    setSurveyMapCoordinates(null);
+  }, []);
+  const handleSurveyPointPlace = useCallback((coordinates: [number, number]) => {
+    setSurveyMapCoordinates(coordinates);
+    setSurveyPointPlacementActive(false);
+  }, []);
+  const handleCancelSurveyCreate = useCallback(() => {
+    surveyRequestId.current += 1;
+    setIsCreatingSurvey(false);
+    setIsSurveySaving(false);
+    setSurveyCreateError(null);
+    setSurveyPointPlacementActive(false);
+    setSurveyMapCoordinates(null);
+  }, []);
+  const handleCreateSurvey = useCallback(async (survey: CreateSiteSurveyInput) => {
+    const code = selectedSiteCode;
+    const requestToken = token;
+    const expectedEpoch = sessionEpoch;
+    if (!code || !requestToken || user?.role !== "admin") return;
+
+    const requestId = ++surveyRequestId.current;
+    const isCurrentSession = () => {
+      const session = useAuthStore.getState();
+      return session.token === requestToken &&
+        session.sessionEpoch === expectedEpoch &&
+        session.user?.role === "admin";
+    };
+    const isCurrentRequest = () =>
+      requestId === surveyRequestId.current &&
+      isCurrentSession() &&
+      useSitesWorkspaceStore.getState().selectedSiteCode === code;
+    setIsSurveySaving(true);
+    setSurveyCreateError(null);
+    try {
+      await createSiteSurvey({ code, token: requestToken, survey });
+      if (!isCurrentSession()) return;
+      await Promise.all([
+        invalidateSiteQueries(queryClient, code),
+        invalidateSurveyHistoryQueries(queryClient, expectedEpoch, code),
+      ]);
+      if (!isCurrentRequest()) return;
+      setSurveyCreateSuccess(true);
+      setIsCreatingSurvey(false);
+      setSurveyPointPlacementActive(false);
+      setSurveyMapCoordinates(null);
+    } catch (error) {
+      if (!isCurrentSession()) return;
+      if (error instanceof ApiClientError && error.status === 401) {
+        handleUnauthorized(error.message, requestToken, expectedEpoch);
+      }
+      if (!isCurrentRequest()) return;
+      setSurveyCreateError(error instanceof Error ? error.message : "Unable to save Survey");
+    } finally {
+      if (isCurrentRequest()) setIsSurveySaving(false);
+    }
+  }, [selectedSiteCode, token, sessionEpoch, user?.role, queryClient, handleUnauthorized]);
 
   const defaultRenderSurveyHistory = useCallback(
     (site: SiteDetailFeature) => (
-      <SurveyHistorySection
-        site={site}
-        historyState={surveyHistoryState}
-        onRequestSignIn={handleRequestSignIn}
-        onLoadMore={handleLoadMoreSurveys}
-        onRetry={handleRetrySurveys}
-      />
+      <div className="space-y-3">
+        {renderSurveyHistory ? renderSurveyHistory(site) : (
+          <SurveyHistorySection
+            site={site}
+            historyState={surveyHistoryState}
+            onRequestSignIn={handleRequestSignIn}
+            onLoadMore={handleLoadMoreSurveys}
+            onRetry={handleRetrySurveys}
+          />
+        )}
+        {surveyCreateSuccess && <p role="status" className="text-xs font-medium text-[#0B6E4F]">Survey saved successfully.</p>}
+        {user?.role === "admin" && token && !isCreatingPolygon && !isEditingBoundary && (
+          <>
+            {!isCreatingSurvey && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSurveyCreateError(null);
+                  setSurveyCreateSuccess(false);
+                  setIsCreatingSurvey(true);
+                }}
+                className="w-full rounded-lg bg-[#0D6E6E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#095252] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
+              >
+                Record Survey
+              </button>
+            )}
+            {isCreatingSurvey && (
+              <SurveyCreateForm
+                mapPlacementActive={surveyPointPlacementActive}
+                mapCoordinates={surveyMapCoordinates}
+                isSaving={isSurveySaving}
+                error={surveyCreateError}
+                onStartMapPlacement={handleStartMapPlacement}
+                onCancelMapPlacement={handleCancelMapPlacement}
+                onSubmit={handleCreateSurvey}
+                onCancel={handleCancelSurveyCreate}
+              />
+            )}
+          </>
+        )}
+      </div>
     ),
     [
+      renderSurveyHistory,
       surveyHistoryState,
       handleRequestSignIn,
       handleLoadMoreSurveys,
       handleRetrySurveys,
+      surveyCreateSuccess,
+      user?.role,
+      token,
+      isCreatingPolygon,
+      isEditingBoundary,
+      isCreatingSurvey,
+      surveyPointPlacementActive,
+      surveyMapCoordinates,
+      isSurveySaving,
+      surveyCreateError,
+      handleStartMapPlacement,
+      handleCancelMapPlacement,
+      handleCreateSurvey,
+      handleCancelSurveyCreate,
     ],
   );
 
@@ -358,10 +491,10 @@ export function SitesWorkspace({
         getMap={getMap}
         onBoundaryEditModeChange={handleBoundaryEditModeChange}
         onBoundarySaveStateChange={handleBoundarySaveStateChange}
-        boundaryEditingDisabled={isCreatingPolygon}
+        boundaryEditingDisabled={isCreatingPolygon || isCreatingSurvey}
         onClose={handleCloseDetail}
         onRetry={handleRetryDetail}
-        renderSurveyHistory={renderSurveyHistory ?? defaultRenderSurveyHistory}
+        renderSurveyHistory={defaultRenderSurveyHistory}
       />
     </SitesWorkspacePanel>
   );
@@ -369,7 +502,7 @@ export function SitesWorkspace({
   return (
     <MapWorkspace
       headerActions={headerActions}
-      siteCreationAction={user?.role === "admin" && !isEditingBoundary ? (
+      siteCreationAction={user?.role === "admin" && token && !isCreatingSurvey && !isEditingBoundary && !surveyPointPlacementActive ? (
         <SiteCreateControl getMap={getMap} onModeChange={handleCreateModeChange} />
       ) : null}
       sidePanel={sidePanel}
@@ -377,13 +510,15 @@ export function SitesWorkspace({
       visibleSitesOverride={filteredCollection}
       selectedSiteCode={selectedSiteCode}
       surveyPoints={surveyHistoryState.points}
+      surveyPointPlacementEnabled={surveyPointPlacementActive}
+      onSurveyPointPlace={handleSurveyPointPlace}
       onSelectSite={handleSelectPolygon}
       onMapReady={handleMapReady}
       onViewportStateChange={handleViewportStateChange}
       onViewportBoundsChange={onViewportBoundsChange}
       onProvincesChange={handleProvincesChange}
       retrySignal={retrySignal}
-      siteSelectionEnabled={!isCreatingPolygon && !isEditingBoundary}
+      siteSelectionEnabled={!isCreatingPolygon && !isEditingBoundary && !surveyPointPlacementActive}
     />
   );
 }

@@ -41,6 +41,10 @@ export interface MapWorkspaceProps {
   selectedSiteCode?: string | null;
   /** Optional selected-Site Survey points plotted above Site polygons (Ticket 05). */
   surveyPoints?: SurveyPointFeatureCollection | null;
+  /** Whether a map click should place a Survey point draft. */
+  surveyPointPlacementEnabled?: boolean;
+  /** Receives coordinates selected while placing a Survey point. */
+  onSurveyPointPlace?: (coordinates: [number, number]) => void;
   /** Callback when a Site polygon is clicked on the map (Ticket 02). */
   onSelectSite?: (feature: SiteFeature) => void;
   /** Callback when the MapLibre instance finishes initial load (Tickets 02, 03, 05). */
@@ -67,6 +71,8 @@ export function MapWorkspace({
   visibleSitesOverride,
   selectedSiteCode = null,
   surveyPoints = null,
+  surveyPointPlacementEnabled = false,
+  onSurveyPointPlace,
   onSelectSite,
   onMapReady,
   onViewportStateChange,
@@ -242,6 +248,8 @@ export function MapWorkspace({
             surveyPoints={surveyPoints}
             selectedSiteCode={selectedSiteCode}
             siteSelectionEnabled={siteSelectionEnabled}
+            surveyPointPlacementEnabled={surveyPointPlacementEnabled}
+            onSurveyPointPlace={onSurveyPointPlace}
             resetViewSignal={resetViewSignal}
             onInitialBounds={handleInitialBounds}
             onSettledBounds={handleSettledBounds}
