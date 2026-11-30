@@ -71,16 +71,15 @@ export function buildSurveyUpdate(
   let lat: number | undefined;
   const nextLon = Number(values.lon);
   const nextLat = Number(values.lat);
-  const lonChanged = !values.lon.trim() || nextLon !== item.lon;
-  const latChanged = !values.lat.trim() || nextLat !== item.lat;
-  if (lonChanged !== latChanged) {
-    errors.coordinates = "Enter both longitude and latitude to move a Survey point.";
-  } else if (lonChanged) {
-    lon = nextLon;
-    lat = nextLat;
-    if (!values.lon.trim() || !values.lat.trim() || !Number.isFinite(lon) || !Number.isFinite(lat)
-      || lon < -180 || lon > 180 || lat < -90 || lat > 90) {
+  const lonChanged = !values.lon.trim() || !Number.isFinite(nextLon) || nextLon !== item.lon;
+  const latChanged = !values.lat.trim() || !Number.isFinite(nextLat) || nextLat !== item.lat;
+  if (lonChanged || latChanged) {
+    if (!values.lon.trim() || !values.lat.trim() || !Number.isFinite(nextLon) || !Number.isFinite(nextLat)
+      || nextLon < -180 || nextLon > 180 || nextLat < -90 || nextLat > 90) {
       errors.coordinates = "Enter valid longitude and latitude coordinates.";
+    } else {
+      lon = nextLon;
+      lat = nextLat;
     }
   }
 

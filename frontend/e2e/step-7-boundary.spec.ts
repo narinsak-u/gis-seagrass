@@ -139,8 +139,23 @@ test("boundary writes preserve Site versions and linked Survey distance in isola
   await detail.getByRole("button", { name: "Edit boundary" }).click();
   await expect(detail.getByRole("heading", { name: "Edit Site boundary" })).toBeVisible();
   await expect(detail.getByRole("button", { name: "Save boundary" })).toBeDisabled();
-  await detail.getByRole("button", { name: "Cancel" }).click();
-
+  const editor = detail.getByRole("region", { name: "Edit Site boundary" });
+  await editor.getByLabel("Boundary coordinates (GeoJSON)").fill("{");
+  await expect(editor.getByRole("alert")).toContainText("valid Polygon or MultiPolygon GeoJSON");
+  await expect(editor.getByRole("button", { name: "Save boundary" })).toBeDisabled();
+  const keyboardDraft = structuredClone(selected!.geometry);
+  const firstRing = keyboardDraft.type === "Polygon"
+    ? keyboardDraft.coordinates[0]
+    : keyboardDraft.coordinates[0][0];
+  const changed = [firstRing[0][0] + 0.0001, firstRing[0][1]] as Position;
+  firstRing[0] = changed;
+  firstRing[firstRing.length - 1] = changed;
+  await editor.getByLabel("Boundary coordinates (GeoJSON)").fill(JSON.stringify(keyboardDraft));
+  await expect(editor.getByRole("button", { name: "Save boundary" })).toBeEnabled();
+  page.once("dialog", (dialog) => dialog.accept());
+  await editor.getByRole("button", { name: "Cancel" }).click();
+  expect((await page.request.get(detailUrl.toString()).then((response) => response.json())).geometry)
+    .toEqual(selected!.geometry);
   const withinLimit = addSurveyHole(selected!.geometry, targetSurvey!, 50)!;
   const saveAtLimit = await page.request.patch(detailUrl.toString(), {
     headers: { Authorization: `Bearer ${token}` },
@@ -181,7 +196,7 @@ test("viewer can inspect a Site but cannot enter boundary editing", async ({ pag
   await expect(detail.getByRole("heading", { name: sites.features[0].properties.name })).toBeVisible();
   await expect(detail.getByRole("button", { name: "Edit boundary" })).toHaveCount(0);
 });
-test("a late boundary detail response cannot replace the newly selected Site boundary", async ({ page }) => {
+test("changing Sites cancels the stale boundary detail request", async ({ page }) => {
   const sites = await openWorkspace(page);
   await signIn(page, "admin");
   expect(sites.features.length).toBeGreaterThanOrEqual(2);
@@ -199,8 +214,15 @@ test("a late boundary detail response cannot replace the newly selected Site bou
   const staleResponseGate = Promise.withResolvers<void>();
   await page.route(`**${stalePath}`, async (route) => {
     await staleResponseGate.promise;
-    await route.continue();
+    try {
+      await route.continue();
+    } catch {
+      // Query cancellation aborts this stale request after changing the selected Site.
+    }
   });
+  const staleRequestFailed = page.waitForEvent("requestfailed", (request) =>
+    new URL(request.url()).pathname === stalePath,
+  );
 
   await detail.getByRole("button", { name: "Edit boundary" }).click();
   await expect(detail.getByText("Loading the latest Site boundary…")).toBeVisible();
@@ -209,12 +231,13 @@ test("a late boundary detail response cannot replace the newly selected Site bou
   await table.getByRole("button", { name: new RegExp(`Select site ${selectedSite.properties.code}`) }).click();
   await detail.getByRole("button", { name: "Edit boundary" }).click();
   const editor = detail.getByRole("region", { name: "Edit Site boundary" });
-  await expect(editor.getByText(/All \d+ Polygon parts are preserved/)).toBeVisible();
-
-  const staleResponse = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === stalePath,
+  await expect(editor.getByLabel("Boundary coordinates (GeoJSON)")).toHaveValue(
+    JSON.stringify(selectedSite.geometry, null, 2),
   );
+
   staleResponseGate.resolve();
-  await staleResponse;
-  await expect(editor.getByText(/All \d+ Polygon parts are preserved/)).toBeVisible();
+  await staleRequestFailed;
+  await expect(editor.getByLabel("Boundary coordinates (GeoJSON)")).toHaveValue(
+    JSON.stringify(selectedSite.geometry, null, 2),
+  );
 });

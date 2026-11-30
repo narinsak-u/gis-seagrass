@@ -34,12 +34,28 @@ describe("Survey edit form", () => {
   });
 
 
-  it("sends both coordinates together when moving a point", () => {
+  it("sends both coordinates when only one axis changes", () => {
+    expect(buildSurveyUpdate({
+      ...values,
+      lon: "99.16",
+    }, survey)).toEqual({
+      data: { lon: 99.16, lat: 7.35 },
+      errors: {},
+    });
+  });
+
+  it("sends both coordinates together when moving a point on both axes", () => {
     expect(buildSurveyUpdate({
       ...values,
       lon: "99.16",
       lat: "7.36",
     }, survey).data).toEqual({ lon: 99.16, lat: 7.36 });
+  });
+
+  it("rejects invalid coordinates", () => {
+    const result = buildSurveyUpdate({ ...values, lon: "bad" }, survey);
+    expect(result.data).toBeNull();
+    expect(result.errors).toHaveProperty("coordinates");
   });
 
   it.each([
@@ -48,7 +64,6 @@ describe("Survey edit form", () => {
     [{ ...values, coverPercent: "10.123" }, "coverPercent"],
     [{ ...values, coverPercent: "100.01" }, "coverPercent"],
     [{ ...values, species: "THHE, bad code" }, "species"],
-    [{ ...values, lon: "99.16" }, "coordinates"],
   ] as const)("rejects invalid form values %#", (invalidValues, field) => {
     const result = buildSurveyUpdate(invalidValues, survey);
     expect(result.data).toBeNull();

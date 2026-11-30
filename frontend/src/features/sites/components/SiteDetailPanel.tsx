@@ -4,8 +4,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiClientError } from "@/src/lib/api";
 import { useAuthStore } from "@/src/features/auth/auth-store";
-import { fetchSiteDetail, renameSite, retireSite, updateSiteGeometry } from "../api";
-import { invalidateSiteQueries, siteQueryKeys } from "../hooks/site-detail-query";
+import { renameSite, retireSite, updateSiteGeometry } from "../api";
+import { fetchFreshSiteDetail, invalidateSiteQueries, siteQueryKeys } from "../hooks/site-detail-query";
 import { siteNameSchema, siteWriteResponseSchema, type SiteWriteFeature } from "../schema";
 import { getSiteStatusMeta } from "../status";
 import { formatProvinceLabel, type ProvinceNameLookup } from "../filtering";
@@ -89,6 +89,8 @@ export function SiteDetailPanel({
     setBoundaryError(null);
     setBoundaryGeometry(null);
     setBoundaryConflictPending(false);
+    setSuccessMessage(null);
+    setRetirementError(null);
     onBoundaryEditModeChange(false);
     onBoundarySaveStateChange(false);
   }, [selectedCode, token, sessionEpoch]);
@@ -123,7 +125,7 @@ export function SiteDetailPanel({
     setConflictSite(null);
     setSuccessMessage(null);
     try {
-      const freshSite = await fetchSiteDetail({ code });
+      const freshSite = await fetchFreshSiteDetail(queryClient, code);
       if (!isCurrentRequest(id, code, requestToken, epoch)) return;
       setEditorName(freshSite.properties.name);
       setEditorVersion(freshSite.properties.version);
@@ -147,7 +149,7 @@ export function SiteDetailPanel({
     setBoundaryError(null);
     setSuccessMessage(null);
     try {
-      const freshSite = await fetchSiteDetail({ code });
+      const freshSite = await fetchFreshSiteDetail(queryClient, code);
       if (!isCurrentRequest(id, code, requestToken, epoch)) return;
       setBoundaryVersion(freshSite.properties.version);
       setBoundaryGeometry(freshSite.geometry);
@@ -167,7 +169,7 @@ export function SiteDetailPanel({
     const epoch = sessionEpoch;
     setBoundaryError(null);
     try {
-      const latest = await fetchSiteDetail({ code });
+      const latest = await fetchFreshSiteDetail(queryClient, code);
       if (!isCurrentRequest(id, code, requestToken, epoch)) return;
       setBoundaryConflict({ geometry: latest.geometry, version: latest.properties.version });
       setBoundaryError("Site changed while you were editing. Inspect the latest boundary and choose how to continue.");
@@ -225,7 +227,7 @@ export function SiteDetailPanel({
         setBoundaryError("Site changed while you were editing. Reloading the current boundary…");
         setBoundaryConflictPending(true);
         try {
-          const latest = await fetchSiteDetail({ code });
+          const latest = await fetchFreshSiteDetail(queryClient, code);
           if (!isCurrentRequest(id, code, requestToken, epoch)) return;
           setBoundaryConflict({ geometry: latest.geometry, version: latest.properties.version });
           setBoundaryError("Site changed while you were editing. Inspect the latest boundary and choose how to continue.");
@@ -281,7 +283,7 @@ export function SiteDetailPanel({
     setIsReloadingConflict(true);
     setEditorError(null);
     try {
-      const latest = await fetchSiteDetail({ code });
+      const latest = await fetchFreshSiteDetail(queryClient, code);
       if (!isCurrentRequest(id, code, requestToken, epoch)) return;
       setEditorName(latest.properties.name);
       setEditorVersion(latest.properties.version);
@@ -334,7 +336,14 @@ export function SiteDetailPanel({
       if (error instanceof ApiClientError && error.code === "VERSION_CONFLICT") {
         const current = siteWriteResponseSchema.safeParse(error.details.current);
         setConflictSite(current.success && current.data.properties.code === code ? current.data : null);
-        setEditorError("Another admin changed this Site. Inspect or reload the current version before saving again.");
+        try {
+          await fetchFreshSiteDetail(queryClient, code);
+          if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+          setEditorError("Another admin changed this Site. Latest detail refreshed; your unsaved name is unchanged.");
+        } catch {
+          if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+          setEditorError("Another admin changed this Site. Inspect or reload the current version before saving again.");
+        }
       } else if (error instanceof ApiClientError && error.status === 403) {
         setEditorError("Forbidden: your account cannot rename this Site.");
       } else {

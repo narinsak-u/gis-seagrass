@@ -19,3 +19,8 @@ export function siteDetailQueryOptions(code: string) {
     staleTime: 30_000,
   });
 }
+
+export function fetchFreshSiteDetail(client: QueryClient, code: string) {
+  return client.fetchQuery({ ...siteDetailQueryOptions(code), staleTime: 0 });
+}
+
