@@ -60,4 +60,4 @@ const client = new Client();
 '
 
 PLAYWRIGHT_BASE_URL="http://127.0.0.1:$E2E_GATEWAY_PORT" \
-  npx playwright test
+  npx playwright test "$@"

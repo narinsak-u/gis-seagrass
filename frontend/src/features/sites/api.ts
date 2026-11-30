@@ -136,6 +136,40 @@ export async function renameSite({
   return result.data;
 }
 
+export interface UpdateSiteGeometryParams {
+  code: string;
+  geometry: SiteGeometry;
+  version: number;
+  token: string;
+  signal?: AbortSignal;
+}
+
+export async function updateSiteGeometry({
+  code,
+  geometry,
+  version,
+  token,
+  signal,
+}: UpdateSiteGeometryParams) {
+  const validatedGeometry = geometrySchema.parse(geometry);
+  const payload = await apiRequest<unknown>(`/sites/${encodeURIComponent(code)}`, {
+    method: "PATCH",
+    data: { geometry: validatedGeometry, version },
+    token,
+    signal,
+  });
+  const result = siteWriteResponseSchema.safeParse(payload);
+  if (!result.success || result.data.properties.code !== code) {
+    throw new ApiClientError(
+      0,
+      "INVALID_API_RESPONSE",
+      "The API returned an invalid Site write response",
+    );
+  }
+  return result.data;
+}
+
+
 export interface RetireSiteParams {
   code: string;
   token: string;

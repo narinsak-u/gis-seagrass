@@ -4,18 +4,23 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiClientError } from "@/src/lib/api";
 import { useAuthStore } from "@/src/features/auth/auth-store";
-import { fetchSiteDetail, renameSite, retireSite } from "../api";
+import { fetchSiteDetail, renameSite, retireSite, updateSiteGeometry } from "../api";
 import { invalidateSiteQueries, siteQueryKeys } from "../hooks/site-detail-query";
 import { siteNameSchema, siteWriteResponseSchema, type SiteWriteFeature } from "../schema";
 import { getSiteStatusMeta } from "../status";
 import { formatProvinceLabel, type ProvinceNameLookup } from "../filtering";
 import type { SiteDetailState } from "../detail";
-import type { SiteDetailFeature, SiteFeature } from "../types";
-
+import type { SiteDetailFeature, SiteFeature, SiteGeometry } from "../types";
+import type * as maplibregl from "maplibre-gl";
+import { SiteBoundaryEditor } from "./SiteBoundaryEditor";
 export interface SiteDetailPanelProps {
   selectedFeature: SiteFeature | null;
   detailState: SiteDetailState;
   provinceNames?: ProvinceNameLookup;
+  getMap: () => maplibregl.Map | null;
+  onBoundaryEditModeChange: (active: boolean) => void;
+  onBoundarySaveStateChange: (saving: boolean) => void;
+  boundaryEditingDisabled?: boolean;
   onClose: () => void;
   onRetry: () => void;
   /** Extension slot for Ticket 05 protected Survey history. */
@@ -34,6 +39,10 @@ export function SiteDetailPanel({
   selectedFeature,
   detailState,
   provinceNames,
+  getMap,
+  onBoundaryEditModeChange,
+  onBoundarySaveStateChange,
+  boundaryEditingDisabled,
   onClose,
   onRetry,
   renderSurveyHistory,
@@ -59,22 +68,38 @@ export function SiteDetailPanel({
   const [conflictSite, setConflictSite] = useState<SiteWriteFeature | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [retirementError, setRetirementError] = useState<string | null>(null);
-
+  const [boundaryEditorOpen, setBoundaryEditorOpen] = useState(false);
+  const [boundaryVersion, setBoundaryVersion] = useState<number | null>(null);
+  const [boundaryConflict, setBoundaryConflict] = useState<{ geometry: SiteGeometry; version: number } | null>(null);
+  const [boundaryConflictPending, setBoundaryConflictPending] = useState(false);
+  const [boundaryError, setBoundaryError] = useState<string | null>(null);
+  const [boundaryGeometry, setBoundaryGeometry] = useState<SiteGeometry | null>(null);
   useEffect(() => {
     requestId.current += 1;
     mutationPending.current = false;
     setEditorOpen(false);
+    setBoundaryEditorOpen(false);
     setIsLoadingEditor(false);
     setIsSaving(false);
     setIsReloadingConflict(false);
     setEditorName("");
     setEditorVersion(null);
-    setEditorError(null);
-    setConflictSite(null);
-    setSuccessMessage(null);
-    setIsRetiring(false);
-    setRetirementError(null);
+    setBoundaryVersion(null);
+    setBoundaryConflict(null);
+    setBoundaryError(null);
+    setBoundaryGeometry(null);
+    setBoundaryConflictPending(false);
+    onBoundaryEditModeChange(false);
+    onBoundarySaveStateChange(false);
   }, [selectedCode, token, sessionEpoch]);
+  useEffect(() => {
+    onBoundaryEditModeChange(boundaryEditorOpen);
+  }, [boundaryEditorOpen, onBoundaryEditModeChange]);
+
+  useEffect(() => () => {
+    onBoundaryEditModeChange(false);
+    onBoundarySaveStateChange(false);
+  }, [onBoundaryEditModeChange, onBoundarySaveStateChange]);
 
   function isCurrentRequest(id: number, code: string, requestToken: string, epoch: number) {
     const session = useAuthStore.getState();
@@ -109,6 +134,143 @@ export function SiteDetailPanel({
       if (isCurrentRequest(id, code, requestToken, epoch)) setIsLoadingEditor(false);
     }
   }
+
+  async function openBoundaryEditor() {
+    const code = selectedCode;
+    if (!code || role !== "admin" || !token || mutationPending.current) return;
+    const id = ++requestId.current;
+    const requestToken = token;
+    const epoch = sessionEpoch;
+    setEditorOpen(false);
+    setBoundaryEditorOpen(true);
+    onBoundaryEditModeChange(true);
+    setBoundaryError(null);
+    setSuccessMessage(null);
+    try {
+      const freshSite = await fetchSiteDetail({ code });
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      setBoundaryVersion(freshSite.properties.version);
+      setBoundaryGeometry(freshSite.geometry);
+      setBoundaryConflict(null);
+      setBoundaryConflictPending(false);
+    } catch (error) {
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      setBoundaryError(error instanceof Error ? error.message : "Unable to load the latest Site boundary.");
+    }
+  }
+
+  async function reloadBoundaryConflict() {
+    const code = selectedCode;
+    if (!code || !token || role !== "admin") return;
+    const id = ++requestId.current;
+    const requestToken = token;
+    const epoch = sessionEpoch;
+    setBoundaryError(null);
+    try {
+      const latest = await fetchSiteDetail({ code });
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      setBoundaryConflict({ geometry: latest.geometry, version: latest.properties.version });
+      setBoundaryError("Site changed while you were editing. Inspect the latest boundary and choose how to continue.");
+    } catch (error) {
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      setBoundaryError(error instanceof Error ? error.message : "Unable to reload the current Site boundary.");
+    }
+  }
+
+  function keepBoundaryDraft() {
+    if (!boundaryConflict) return;
+    setBoundaryVersion(boundaryConflict.version);
+    setBoundaryConflict(null);
+    setBoundaryConflictPending(false);
+    setBoundaryError(null);
+  }
+
+  function useCurrentBoundary() {
+    if (!boundaryConflict) return;
+    setBoundaryVersion(boundaryConflict.version);
+    setBoundaryGeometry(boundaryConflict.geometry);
+    setBoundaryConflict(null);
+    setBoundaryConflictPending(false);
+    setBoundaryError(null);
+  }
+
+  async function saveBoundary(geometry: SiteGeometry) {
+    const code = selectedCode;
+    if (!code || role !== "admin" || !token || boundaryVersion === null || mutationPending.current) return;
+    const id = ++requestId.current;
+    const requestToken = token;
+    const epoch = sessionEpoch;
+    mutationPending.current = true;
+    setIsSaving(true);
+    onBoundarySaveStateChange(true);
+    setBoundaryError(null);
+    try {
+      await updateSiteGeometry({ code, geometry, version: boundaryVersion, token: requestToken });
+      const session = useAuthStore.getState();
+      if (session.token !== requestToken || session.sessionEpoch !== epoch) return;
+      await invalidateSiteQueries(queryClient, code);
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      setBoundaryEditorOpen(false);
+      onBoundaryEditModeChange(false);
+      setBoundaryGeometry(null);
+      setSuccessMessage("Site boundary saved.");
+      setBoundaryConflictPending(false);
+    } catch (error) {
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      if (error instanceof ApiClientError && error.status === 401) {
+        handleUnauthorized(error.message, requestToken, epoch);
+        return;
+      }
+      if (error instanceof ApiClientError && error.status === 409 && error.code === "VERSION_CONFLICT") {
+        setBoundaryError("Site changed while you were editing. Reloading the current boundary…");
+        setBoundaryConflictPending(true);
+        try {
+          const latest = await fetchSiteDetail({ code });
+          if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+          setBoundaryConflict({ geometry: latest.geometry, version: latest.properties.version });
+          setBoundaryError("Site changed while you were editing. Inspect the latest boundary and choose how to continue.");
+        } catch (reloadError) {
+          if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+          setBoundaryError(reloadError instanceof Error ? reloadError.message : "Unable to reload the current Site boundary.");
+        }
+      } else if (error instanceof ApiClientError && error.status === 403) {
+        setBoundaryError("FORBIDDEN: your account cannot edit this Site boundary.");
+      } else if (
+        error instanceof ApiClientError &&
+        ["INVALID_GEOMETRY", "OUTSIDE_COVERAGE", "SURVEYS_OUTSIDE"].includes(error.code)
+      ) {
+        setBoundaryError(`${error.code}: ${error.message}`);
+      } else {
+        setBoundaryError(error instanceof Error ? error.message : "Unable to save the Site boundary.");
+      }
+    } finally {
+      if (requestId.current === id) {
+        mutationPending.current = false;
+        if (isCurrentRequest(id, code, requestToken, epoch)) setIsSaving(false);
+        onBoundarySaveStateChange(false);
+      }
+    }
+  }
+
+  function cancelBoundaryEditor() {
+    if (isSaving) return;
+    requestId.current += 1;
+    setBoundaryEditorOpen(false);
+    onBoundaryEditModeChange(false);
+    setBoundaryVersion(null);
+    setBoundaryConflict(null);
+    setBoundaryError(null);
+    setBoundaryConflictPending(false);
+    setBoundaryGeometry(null);
+  }
+
+  function dismissBoundaryEditor() {
+    if (boundaryEditorOpen && isSaving) return;
+    if (boundaryEditorOpen && !window.confirm("Discard boundary editing and close Site details?")) return;
+    if (boundaryEditorOpen) cancelBoundaryEditor();
+    onClose();
+  }
+
 
   async function reloadConflictSite() {
     const code = selectedCode;
@@ -260,7 +422,8 @@ export function SiteDetailPanel({
       aria-label="Site detail"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
-          onClose();
+          if (boundaryEditorOpen && isSaving) return;
+          dismissBoundaryEditor();
         }
       }}
       className="order-first shrink-0 border-b border-[#CFDDE0] bg-white px-3.5 py-3 text-xs text-[#0F292E] sm:px-4 lg:order-last lg:max-h-[48%] lg:overflow-y-auto lg:border-t-2 lg:border-b-0 lg:border-t-[#0D6E6E]/30"
@@ -298,7 +461,7 @@ export function SiteDetailPanel({
           </p>
         </div>
 
-          {role === "admin" && detail && !editorOpen && (
+          {role === "admin" && detail && !editorOpen && !boundaryEditorOpen && (
             <button
               type="button"
               onClick={openEditor}
@@ -309,7 +472,19 @@ export function SiteDetailPanel({
             </button>
           )}
 
-          {role === "admin" && detail && !editorOpen && (
+          {role === "admin" && detail && !editorOpen && !boundaryEditorOpen && (
+            <button
+              type="button"
+              onClick={openBoundaryEditor}
+              disabled={!token || isRetiring || boundaryEditingDisabled}
+              className="mt-2 rounded-lg border border-[#0D6E6E]/40 bg-[#E7F1F2] px-2.5 py-1 text-xs font-semibold text-[#0D5555] hover:bg-[#D8E9EA] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
+              title={detail.geometry.type === "MultiPolygon" ? "All Polygon parts remain separate during editing." : undefined}
+            >
+              Edit boundary
+            </button>
+          )}
+
+          {role === "admin" && detail && !editorOpen && !boundaryEditorOpen && (
             <button
               type="button"
               onClick={retireSelectedSite}
@@ -323,12 +498,15 @@ export function SiteDetailPanel({
         <button
           type="button"
           aria-label="Close site detail"
-          onClick={onClose}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#CFDDE0] bg-[#FAFCFC] px-2.5 py-1 text-xs font-medium text-[#0F292E] transition-colors hover:bg-[#E7F1F2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
+          onClick={dismissBoundaryEditor}
+          disabled={boundaryEditorOpen && isSaving}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#CFDDE0] bg-[#FAFCFC] px-2.5 py-1 text-xs font-medium text-[#0F292E] transition-colors hover:bg-[#E7F1F2] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
         >
           <span>Close</span>
         </button>
       </div>
+
+
 
       {detailState.status === "loading" && (
         <div
@@ -449,6 +627,48 @@ export function SiteDetailPanel({
       {successMessage && (
         <p role="status" aria-live="polite" className="mt-3 rounded-lg bg-[#E7F4ED] px-3 py-2 text-[#1D6339]">
           {successMessage}
+        </p>
+      )}
+
+      {boundaryEditorOpen && role === "admin" && (
+        boundaryGeometry ? (
+          <SiteBoundaryEditor
+            getMap={getMap}
+            geometry={boundaryGeometry}
+            saving={isSaving}
+            error={boundaryError}
+            onSave={saveBoundary}
+            onCancel={cancelBoundaryEditor}
+            conflictVersion={boundaryConflict?.version ?? null}
+            conflictGeometry={boundaryConflict?.geometry ?? null}
+            conflictPending={boundaryConflictPending}
+            onKeepDraft={keepBoundaryDraft}
+            onUseCurrentBoundary={useCurrentBoundary}
+            onReloadCurrent={reloadBoundaryConflict}
+          />
+        ) : (
+          <div className="mt-3 space-y-2">
+            {boundaryError ? (
+              <p role="alert" className="rounded-lg border border-[#E5B8AF] bg-[#FFF8F6] p-2.5 text-[#5E1E11]">
+                {boundaryError}
+              </p>
+            ) : (
+              <p role="status" aria-live="polite" className="text-[#436066]">Loading the latest Site boundary…</p>
+            )}
+            <button
+              type="button"
+              onClick={cancelBoundaryEditor}
+              className="rounded-lg border border-[#CFDDE0] bg-white px-3 py-1.5 text-xs font-medium text-[#0F292E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
+            >
+              Cancel
+            </button>
+          </div>
+        )
+      )}
+
+      {!boundaryEditorOpen && boundaryError && (
+        <p role="alert" className="mt-3 rounded-lg border border-[#E5B8AF] bg-[#FFF8F6] p-2.5 text-[#5E1E11]">
+          {boundaryError}
         </p>
       )}
 

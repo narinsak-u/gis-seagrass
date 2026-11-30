@@ -98,8 +98,10 @@ export function SitesWorkspace({
   const selectSite = useSitesWorkspaceStore((state) => state.selectSite);
   const [selectedFeature, setSelectedFeature] = useState<SiteFeature | null>(null);
   const [retrySignal, setRetrySignal] = useState(0);
-  const [isMobilePanelOpen, setIsMobilePanelOpen] = useState(true);
   const [isCreatingPolygon, setIsCreatingPolygon] = useState(false);
+  const [isMobilePanelOpen, setIsMobilePanelOpen] = useState(true);
+  const [isEditingBoundary, setIsEditingBoundary] = useState(false);
+  const [isBoundarySaving, setIsBoundarySaving] = useState(false);
 
   const { state: detailState, retry: retryDetail } = useSiteDetail(selectedSiteCode);
   const {
@@ -198,6 +200,12 @@ export function SitesWorkspace({
     mapRef.current = map;
     onMapReadyRef.current?.(map);
   }, []);
+  const handleBoundaryEditModeChange = useCallback((active: boolean) => {
+    setIsEditingBoundary(active);
+  }, []);
+  const handleBoundarySaveStateChange = useCallback((saving: boolean) => {
+    setIsBoundarySaving(saving);
+  }, []);
   const getMap = useCallback(() => mapRef.current, []);
   const handleCreateModeChange = useCallback((active: boolean) => {
     setIsCreatingPolygon(active);
@@ -212,6 +220,12 @@ export function SitesWorkspace({
   }, [setFilters]);
 
   const handleSelectRow = useCallback((feature: SiteFeature) => {
+    if (isBoundarySaving) return;
+    if (
+      isEditingBoundary &&
+      feature.properties.code !== selectedSiteCode &&
+      !window.confirm("Discard boundary editing and switch Sites?")
+    ) return;
     setSelectedFeature(feature);
     selectSite(feature.properties.code);
     setIsMobilePanelOpen(true);
@@ -231,10 +245,16 @@ export function SitesWorkspace({
         },
       );
     }
-  }, [selectSite]);
+  }, [isBoundarySaving, isEditingBoundary, selectedSiteCode, selectSite]);
 
   const handleSelectPolygon = useCallback(
     (feature: SiteFeature) => {
+      if (isBoundarySaving) return;
+      if (
+        isEditingBoundary &&
+        feature.properties.code !== selectedSiteCode &&
+        !window.confirm("Discard boundary editing and switch Sites?")
+      ) return;
       setSelectedFeature(feature);
       selectSite(feature.properties.code);
       setIsMobilePanelOpen(true);
@@ -248,7 +268,7 @@ export function SitesWorkspace({
         setCurrentPage(targetPage);
       }
     },
-    [pageSize, selectSite, setCurrentPage],
+    [isBoundarySaving, isEditingBoundary, selectedSiteCode, pageSize, selectSite, setCurrentPage],
   );
 
   const handleCloseDetail = useCallback(() => {
@@ -335,6 +355,10 @@ export function SitesWorkspace({
         selectedFeature={selectedFeature}
         detailState={detailState}
         provinceNames={mergedProvinceNames}
+        getMap={getMap}
+        onBoundaryEditModeChange={handleBoundaryEditModeChange}
+        onBoundarySaveStateChange={handleBoundarySaveStateChange}
+        boundaryEditingDisabled={isCreatingPolygon}
         onClose={handleCloseDetail}
         onRetry={handleRetryDetail}
         renderSurveyHistory={renderSurveyHistory ?? defaultRenderSurveyHistory}
@@ -345,7 +369,7 @@ export function SitesWorkspace({
   return (
     <MapWorkspace
       headerActions={headerActions}
-      siteCreationAction={user?.role === "admin" ? (
+      siteCreationAction={user?.role === "admin" && !isEditingBoundary ? (
         <SiteCreateControl getMap={getMap} onModeChange={handleCreateModeChange} />
       ) : null}
       sidePanel={sidePanel}
@@ -359,7 +383,7 @@ export function SitesWorkspace({
       onViewportBoundsChange={onViewportBoundsChange}
       onProvincesChange={handleProvincesChange}
       retrySignal={retrySignal}
-      siteSelectionEnabled={!isCreatingPolygon}
+      siteSelectionEnabled={!isCreatingPolygon && !isEditingBoundary}
     />
   );
 }

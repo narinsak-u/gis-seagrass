@@ -110,7 +110,7 @@ test("confirmed retirement removes the Site from active reads without changing f
   await openWorkspace(page);
   await signIn(page, "admin");
   let retired = false;
-  await page.route("**/api/sites.geojson", async (route) => {
+  await page.route("**/api/sites.geojson**", async (route) => {
     const response = await route.fetch();
     const collection = await response.json();
     if (retired) {
@@ -130,8 +130,19 @@ test("confirmed retirement removes the Site from active reads without changing f
   const deleteResponse = page.waitForResponse((response) =>
     new URL(response.url()).pathname === `/api/sites/${siteCode}` && response.request().method() === "DELETE",
   );
+  const activeSitesRefresh = page.waitForResponse((response) =>
+    retired &&
+    new URL(response.url()).pathname.endsWith("/api/sites.geojson") &&
+    response.request().method() === "GET",
+  );
   await confirmRetirement(page, detail);
   expect((await deleteResponse).status()).toBe(204);
+  const refreshed = await activeSitesRefresh;
+  expect(refreshed.ok()).toBeTruthy();
+  const collection = await refreshed.json();
+  expect(collection.features.some((feature: { properties: { code: string } }) =>
+    feature.properties.code === siteCode,
+  )).toBeFalsy();
   await expect(detail).toHaveCount(0);
   await expect(table.getByRole("button", { name: new RegExp(`Select site ${siteCode}`) })).toHaveCount(0);
   await expect(page.getByRole("searchbox", { name: "Search sites" })).toHaveValue(siteCode);
