@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError, apiClient } from "@/src/lib/api";
 import { createSite, renameSite } from "../api";
-import { parsePolygonCoordinates } from "../site-creation";
+import { parseSiteGeometryCoordinates } from "../site-creation";
 import { invalidateSiteQueries, siteQueryKeys } from "../hooks/site-detail-query";
 import { siteNameSchema, siteWriteResponseSchema } from "../schema";
 
@@ -130,6 +130,46 @@ describe("Site creation API", () => {
     expect(result.properties.code).toBe("NEW-01");
     expect(result.properties.area_rai).toBe(120);
   });
+  it("posts a WGS84 MultiPolygon and accepts the normalized MultiPolygon response", async () => {
+    const geometry = {
+      type: "MultiPolygon" as const,
+      coordinates: [
+        [[[99, 7], [99.01, 7], [99.01, 7.01], [99, 7.01], [99, 7]]],
+        [[[100, 8], [100.01, 8], [100.01, 8.01], [100, 8.01], [100, 8]]],
+      ] as [number, number][][][],
+    };
+    const request = vi.spyOn(apiClient, "request").mockResolvedValue({
+      status: 201,
+      data: {
+        ...savedSite,
+        geometry,
+        properties: { ...savedSite.properties, code: "MULTI-01", name: "Two areas" },
+      },
+    } as never);
+
+    const result = await createSite({
+      code: "MULTI-01",
+      name: "Two areas",
+      geometry,
+      token: "current-session-token",
+    });
+
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      method: "POST",
+      data: { type: "Feature", geometry, properties: { code: "MULTI-01", name: "Two areas" } },
+    }));
+    expect(result.geometry).toEqual(geometry);
+  });
+
+  it("preserves every coordinate-entered disjoint Polygon part", () => {
+    expect(parseSiteGeometryCoordinates("99,7\n100,7\n100,8\n99,8\n99,7\n\n101,7\n102,7\n102,8\n101,8\n101,7")).toEqual({
+      type: "MultiPolygon",
+      coordinates: [
+        [[[99, 7], [100, 7], [100, 8], [99, 8], [99, 7]]],
+        [[[101, 7], [102, 7], [102, 8], [101, 8], [101, 7]]],
+      ],
+    });
+  });
 
   it("preserves server validation errors and rejects malformed responses", async () => {
     const geometry = {
@@ -158,16 +198,17 @@ describe("Site creation API", () => {
 });
 
 describe("Polygon coordinate entry", () => {
-  it("parses longitude/latitude pairs and closes the ring", () => {
-    expect(parsePolygonCoordinates("99,7\n100,7\n100,8\n99,8")).toEqual({
+  it("preserves a single closed ring without silently repairing it", () => {
+    expect(parseSiteGeometryCoordinates("99,7\n100,7\n100,8\n99,8\n99,7")).toEqual({
       type: "Polygon",
       coordinates: [[[99, 7], [100, 7], [100, 8], [99, 8], [99, 7]]],
     });
   });
 
-  it("rejects malformed and out-of-range coordinates", () => {
-    expect(() => parsePolygonCoordinates("99,7\nnope\n100,8")).toThrow();
-    expect(() => parsePolygonCoordinates("181,7\n100,7\n100,8")).toThrow();
+  it("rejects malformed, out-of-range, and unclosed coordinates", () => {
+    expect(() => parseSiteGeometryCoordinates("99,7\nnope\n100,8")).toThrow();
+    expect(() => parseSiteGeometryCoordinates("181,7\n100,7\n100,8\n181,7")).toThrow();
+    expect(() => parseSiteGeometryCoordinates("99,7\n100,7\n100,8\n99,8")).toThrow(/Close each polygon ring/);
   });
 });
 

@@ -7,7 +7,7 @@ import { TerraDrawMapLibreGLAdapter } from "terra-draw-maplibre-gl-adapter";
 import { ApiClientError } from "@/src/lib/api";
 import { useAuthStore } from "@/src/features/auth/auth-store";
 import { createSite } from "../api";
-import { parsePolygonCoordinates } from "../site-creation";
+import { parseSiteGeometryCoordinates } from "../site-creation";
 import type { SiteGeometry } from "../types";
 import { useQueryClient } from "@tanstack/react-query";
 import { siteQueryKeys } from "../hooks/site-detail-query";
@@ -17,7 +17,39 @@ interface SiteCreateControlProps {
   onModeChange: (active: boolean) => void;
 }
 
-type PolygonGeometry = Extract<SiteGeometry, { type: "Polygon" }>;
+const DRAFT_SOURCE_ID = "seagrass-site-create-draft";
+const DRAFT_FILL_LAYER_ID = "seagrass-site-create-draft-fill";
+const DRAFT_OUTLINE_LAYER_ID = "seagrass-site-create-draft-outline";
+
+function previewDraft(map: maplibregl.Map | null, geometry: SiteGeometry | null) {
+  if (!map) return () => {};
+  const source = map.getSource(DRAFT_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+  if (geometry) {
+    const feature = { type: "Feature" as const, properties: {}, geometry };
+    if (source) {
+      source.setData(feature);
+    } else {
+      map.addSource(DRAFT_SOURCE_ID, { type: "geojson", data: feature });
+      map.addLayer({
+        id: DRAFT_FILL_LAYER_ID,
+        type: "fill",
+        source: DRAFT_SOURCE_ID,
+        paint: { "fill-color": "#F59E0B", "fill-opacity": 0.28 },
+      });
+      map.addLayer({
+        id: DRAFT_OUTLINE_LAYER_ID,
+        type: "line",
+        source: DRAFT_SOURCE_ID,
+        paint: { "line-color": "#B45309", "line-width": 3, "line-dasharray": [2, 1] },
+      });
+    }
+  }
+  return () => {
+    if (map.getLayer(DRAFT_OUTLINE_LAYER_ID)) map.removeLayer(DRAFT_OUTLINE_LAYER_ID);
+    if (map.getLayer(DRAFT_FILL_LAYER_ID)) map.removeLayer(DRAFT_FILL_LAYER_ID);
+    if (map.getSource(DRAFT_SOURCE_ID)) map.removeSource(DRAFT_SOURCE_ID);
+  };
+}
 
 export function SiteCreateControl({ getMap, onModeChange }: SiteCreateControlProps) {
   const token = useAuthStore((state) => state.token);
@@ -30,14 +62,20 @@ export function SiteCreateControl({ getMap, onModeChange }: SiteCreateControlPro
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [coordinates, setCoordinates] = useState("");
-  const [geometry, setGeometry] = useState<PolygonGeometry | null>(null);
+  const [geometry, setGeometry] = useState<SiteGeometry | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [success, setSuccess] = useState<string | null>(null);
   const drawRef = useRef<TerraDraw | null>(null);
   const requestId = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const savingRef = useRef(false);
+
+  useEffect(() => {
+    if (!geometry) return;
+    const map = getMap();
+    if (!map) return;
+    return previewDraft(map, geometry);
+  }, [geometry, getMap]);
 
   useEffect(() => {
     if (!drawing) return;
@@ -100,23 +138,35 @@ export function SiteCreateControl({ getMap, onModeChange }: SiteCreateControlPro
     resetDraft();
   }
 
-  function reviewPolygon() {
+  function reviewPolygons() {
     try {
-      const geometry = coordinates.trim()
-        ? parsePolygonCoordinates(coordinates)
-        : drawRef.current?.getSnapshot().find((feature) => feature.geometry.type === "Polygon")?.geometry;
-      if (!geometry || geometry.type !== "Polygon") {
-        throw new Error("Draw a polygon or enter at least three coordinate pairs.");
+      if (!getMap()) throw new Error("The map is not ready yet. Try again shortly.");
+      let draft: SiteGeometry;
+      if (coordinates.trim()) {
+        draft = parseSiteGeometryCoordinates(coordinates);
+      } else {
+        const features = drawRef.current?.getSnapshot() ?? [];
+        const polygons = features.map((feature) => {
+          if (feature.geometry.type !== "Polygon") {
+            throw new Error("Only Polygon areas can be drawn for a new Site.");
+          }
+          return feature.geometry.coordinates as Extract<SiteGeometry, { type: "Polygon" }>["coordinates"];
+        });
+        if (polygons.length === 0) throw new Error("Draw at least one polygon or enter polygon coordinates.");
+        draft = polygons.length === 1
+          ? { type: "Polygon", coordinates: polygons[0]! }
+          : { type: "MultiPolygon", coordinates: polygons };
       }
-      setGeometry(geometry as PolygonGeometry);
+      setGeometry(draft);
       if (drawRef.current && !coordinates.trim()) {
+        drawRef.current.clear();
         drawRef.current.setMode("static");
       } else {
         setDrawing(false);
       }
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Enter a valid Polygon.");
+      setError(cause instanceof Error ? cause.message : "Enter valid Polygon areas.");
     }
   }
 
@@ -168,12 +218,13 @@ export function SiteCreateControl({ getMap, onModeChange }: SiteCreateControlPro
     }
   }
 
+  const areaCount = geometry?.type === "MultiPolygon" ? geometry.coordinates.length : geometry ? 1 : 0;
+
   return (
     <div className="relative">
       <button
         type="button"
         onClick={() => {
-          setSuccess(null);
           if (open) discard();
           else setOpen(true);
         }}
@@ -183,14 +234,13 @@ export function SiteCreateControl({ getMap, onModeChange }: SiteCreateControlPro
       >
         Create Site
       </button>
-      {success && <span role="status" className="rounded bg-white px-2 py-1 text-xs">{success}</span>}
       {open && (
         <form
           id="create-site-form"
           className="absolute left-0 top-full z-30 mt-2 w-[min(22rem,calc(100vw-1.5rem))] space-y-3 rounded-xl border border-[#CFDDE0] bg-white p-4 text-sm shadow-xl"
           onSubmit={(event) => { event.preventDefault(); void save(); }}
         >
-          <h2 className="font-semibold">Create Polygon Site</h2>
+          <h2 className="font-semibold">Create Site</h2>
           <label className="block space-y-1">
             <span>Site code</span>
             <input required value={code} onChange={(event) => setCode(event.target.value)} disabled={saving} className="w-full rounded border border-[#9EB5BA] px-2 py-1.5 focus-visible:outline-2 focus-visible:outline-[#0D6E6E]" />
@@ -201,10 +251,10 @@ export function SiteCreateControl({ getMap, onModeChange }: SiteCreateControlPro
           </label>
           <div className="space-y-1">
             <button type="button" onClick={() => { setGeometry(null); setError(null); setCoordinates(""); setDrawing(true); }} disabled={drawing || saving || Boolean(geometry)} className="rounded border border-[#9EB5BA] px-2 py-1.5 font-medium focus-visible:outline-2 focus-visible:outline-[#0D6E6E]">
-              {geometry ? "Polygon preview active" : drawing ? "Drawing polygon" : "Start drawing polygon"}
+              {geometry ? `${areaCount} area${areaCount === 1 ? "" : "s"} preview active` : drawing ? "Drawing polygon areas" : "Start drawing polygon areas"}
             </button>
             <label className="block space-y-1">
-              <span>Or enter polygon vertices (longitude,latitude; one pair per line)</span>
+              <span>Or enter polygon coordinates (longitude,latitude; one vertex per line; blank line between disjoint areas)</span>
               <textarea
                 aria-label="Polygon coordinates"
                 value={coordinates}
@@ -214,15 +264,15 @@ export function SiteCreateControl({ getMap, onModeChange }: SiteCreateControlPro
                   setError(null);
                 }}
                 disabled={saving}
-                rows={4}
-                placeholder="99.6,7.4&#10;99.61,7.4&#10;99.61,7.41"
+                rows={5}
+                placeholder={"99.6,7.4\n99.61,7.4\n99.61,7.41\n99.6,7.4"}
                 className="w-full rounded border border-[#9EB5BA] px-2 py-1.5 font-mono text-xs focus-visible:outline-2 focus-visible:outline-[#0D6E6E]"
               />
             </label>
           </div>
           {geometry ? (
             <div className="space-y-2 rounded bg-[#EDF4F5] p-3">
-              <p role="status">Polygon draft ready; {geometry.coordinates[0].length - 1} vertices. Not saved.</p>
+              <p role="status">{areaCount} polygon area{areaCount === 1 ? "" : "s"} in unsaved draft. Review the highlighted map areas.</p>
               <button type="submit" disabled={saving} className="rounded bg-[#0B6E4F] px-3 py-2 font-medium text-white disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]">
                 {saving ? "Saving Site…" : "Confirm and save Site"}
               </button>
@@ -233,12 +283,12 @@ export function SiteCreateControl({ getMap, onModeChange }: SiteCreateControlPro
                 setCoordinates("");
                 setError(null);
               }} className="ml-2 rounded border border-[#9EB5BA] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#0D6E6E]">
-                Discard polygon
+                Discard areas
               </button>
             </div>
           ) : (
-            <button type="button" onClick={reviewPolygon} disabled={saving} className="rounded bg-[#0B6E4F] px-3 py-2 font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]">
-              Review polygon
+            <button type="button" onClick={reviewPolygons} disabled={saving} className="rounded bg-[#0B6E4F] px-3 py-2 font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]">
+              Review polygon areas
             </button>
           )}
           <button type="button" onClick={discard} disabled={saving} className="rounded border border-[#9EB5BA] px-3 py-2 focus-visible:outline-2 focus-visible:outline-[#0D6E6E]">

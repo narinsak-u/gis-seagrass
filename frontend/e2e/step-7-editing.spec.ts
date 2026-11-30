@@ -123,7 +123,7 @@ test("admin creates a Polygon Site and the saved geometry is returned by the API
   const ring = source.geometry.type === "Polygon"
     ? source.geometry.coordinates[0]
     : source.geometry.coordinates[0][0];
-  const vertices = ring.slice(0, -1).map(([longitude, latitude]: [number, number]) =>
+  const vertices = ring.map(([longitude, latitude]: [number, number]) =>
     `${longitude},${latitude}`,
   ).join("\n");
 
@@ -131,16 +131,16 @@ test("admin creates a Polygon Site and the saved geometry is returned by the API
   const createButton = page.getByRole("button", { name: "Create Site" });
   await createButton.click();
   const form = page.locator("#create-site-form");
-  await expect(form.getByRole("heading", { name: "Create Polygon Site" })).toBeVisible();
-  await form.getByRole("button", { name: "Start drawing polygon" }).click();
+  await expect(form.getByRole("heading", { name: "Create Site" })).toBeVisible();
+  await form.getByRole("button", { name: "Start drawing polygon areas" }).click();
   const map = page.getByRole("region", { name: "Seagrass sites interactive map" });
   const bounds = await map.boundingBox();
   expect(bounds).not.toBeNull();
   for (const [x, y] of [[0.6, 0.4], [0.7, 0.4], [0.7, 0.5], [0.6, 0.5], [0.6, 0.4]]) {
     await map.click({ position: { x: bounds!.width * x, y: bounds!.height * y } });
   }
-  await form.getByRole("button", { name: "Review polygon" }).click();
-  await expect(form.getByRole("status")).toContainText("Not saved");
+  await form.getByRole("button", { name: "Review polygon areas" }).click();
+  await expect(form.getByRole("status")).toContainText("unsaved draft");
   await form.getByRole("button", { name: "Cancel / discard" }).click();
   await expect(form).toHaveCount(0);
 
@@ -149,7 +149,7 @@ test("admin creates a Polygon Site and the saved geometry is returned by the API
   await form.getByLabel("Site name").fill("Discarded draft");
   const coordinateInput = form.getByRole("textbox", { name: "Polygon coordinates" });
   await coordinateInput.fill(vertices);
-  await form.getByRole("button", { name: "Review polygon" }).click();
+  await form.getByRole("button", { name: "Review polygon areas" }).click();
   await form.getByRole("button", { name: "Cancel / discard" }).click();
   await createButton.click();
   await expect(form.getByRole("textbox", { name: "Polygon coordinates" })).toHaveValue("");
@@ -160,13 +160,13 @@ test("admin creates a Polygon Site and the saved geometry is returned by the API
   await form.getByLabel("Site code").fill(code);
   await form.getByLabel("Site name").fill("Polygon creation check");
   await coordinateInput.fill(vertices);
-  await form.getByRole("button", { name: "Review polygon" }).click();
-  await expect(form.getByRole("status")).toContainText("Not saved");
+  await form.getByRole("button", { name: "Review polygon areas" }).click();
+  await expect(form.getByRole("status")).toContainText("unsaved draft");
   await coordinateInput.fill("invalid coordinates");
   await expect(form.getByRole("button", { name: "Confirm and save Site" })).toHaveCount(0);
-  await expect(form.getByRole("button", { name: "Review polygon" })).toBeVisible();
+  await expect(form.getByRole("button", { name: "Review polygon areas" })).toBeVisible();
   await coordinateInput.fill(vertices);
-  await form.getByRole("button", { name: "Review polygon" }).click();
+  await form.getByRole("button", { name: "Review polygon areas" }).click();
   const createdResponse = page.waitForResponse((response) =>
     new URL(response.url()).pathname === "/api/sites" &&
     response.request().method() === "POST",
@@ -197,7 +197,7 @@ test("admin creates a Polygon Site and the saved geometry is returned by the API
   await form.getByLabel("Site code").fill(code);
   await form.getByLabel("Site name").fill("Must remain unchanged");
   await form.getByRole("textbox", { name: "Polygon coordinates" }).fill(vertices);
-  await form.getByRole("button", { name: "Review polygon" }).click();
+  await form.getByRole("button", { name: "Review polygon areas" }).click();
   const rejectedResponse = page.waitForResponse((response) =>
     new URL(response.url()).pathname === "/api/sites" &&
     response.request().method() === "POST",
