@@ -104,23 +104,23 @@ beforeAll(async () => {
 
   const insertedSurveys = await pool.query<{ id: string; survey_ref: string }>(
     `INSERT INTO surveys (site_id, survey_ref, geom, surveyed_on, cover_percent, created_at)
-     SELECT id, $9, ST_SetSRID(ST_MakePoint(100.15, 10.15), 4326), DATE '2025-11-15', 10, TIMESTAMPTZ '2025-11-15T10:00:00Z' FROM sites WHERE code = $1
+     SELECT id, $7::text, ST_SetSRID(ST_MakePoint(100.15, 10.15), 4326), DATE '2025-11-15', 10, TIMESTAMPTZ '2025-11-15T10:00:00Z' FROM sites WHERE code = $1
      UNION ALL
-     SELECT id, $10, ST_SetSRID(ST_MakePoint(100.15, 10.15), 4326), DATE '2026-01-10', 70, TIMESTAMPTZ '2026-01-10T10:00:00Z' FROM sites WHERE code = $1
+     SELECT id, $8::text, ST_SetSRID(ST_MakePoint(100.15, 10.15), 4326), DATE '2026-01-10', 70, TIMESTAMPTZ '2026-01-10T10:00:00Z' FROM sites WHERE code = $1
      UNION ALL
-     SELECT id, $11, ST_SetSRID(ST_MakePoint(100.15, 10.15), 4326), DATE '2026-01-10', 80, TIMESTAMPTZ '2026-01-10T10:00:00Z' FROM sites WHERE code = $1
+     SELECT id, $9::text, ST_SetSRID(ST_MakePoint(100.15, 10.15), 4326), DATE '2026-01-10', 80, TIMESTAMPTZ '2026-01-10T10:00:00Z' FROM sites WHERE code = $1
      UNION ALL
-     SELECT id, $12, ST_SetSRID(ST_MakePoint(100.25, 10.15), 4326), DATE '2026-01-20', 50, TIMESTAMPTZ '2026-03-15T10:00:00Z' FROM sites WHERE code = $2
+     SELECT id, $10::text, ST_SetSRID(ST_MakePoint(100.25, 10.15), 4326), DATE '2026-01-20', 50, TIMESTAMPTZ '2026-03-15T10:00:00Z' FROM sites WHERE code = $2
      UNION ALL
-     SELECT id, $13, ST_SetSRID(ST_MakePoint(100.35, 10.15), 4326), DATE '2026-03-05', 25, TIMESTAMPTZ '2026-03-05T10:00:00Z' FROM sites WHERE code = $3
+     SELECT id, $11::text, ST_SetSRID(ST_MakePoint(100.35, 10.15), 4326), DATE '2026-03-05', 25, TIMESTAMPTZ '2026-03-05T10:00:00Z' FROM sites WHERE code = $3
      UNION ALL
-     SELECT id, $14, ST_SetSRID(ST_MakePoint(100.45, 10.15), 4326), DATE '2026-03-15', 24.99, TIMESTAMPTZ '2026-03-15T10:00:00Z' FROM sites WHERE code = $4
+     SELECT id, $12::text, ST_SetSRID(ST_MakePoint(100.45, 10.15), 4326), DATE '2026-03-15', 24.99, TIMESTAMPTZ '2026-03-15T10:00:00Z' FROM sites WHERE code = $4
      UNION ALL
-     SELECT id, $15, ST_SetSRID(ST_MakePoint(100.65, 10.15), 4326), DATE '2026-02-15', 95, TIMESTAMPTZ '2026-02-15T10:00:00Z' FROM sites WHERE code = $6
+     SELECT id, $13::text, ST_SetSRID(ST_MakePoint(100.65, 10.15), 4326), DATE '2026-02-15', 95, TIMESTAMPTZ '2026-02-15T10:00:00Z' FROM sites WHERE code = $5
      UNION ALL
-     SELECT id, $16, ST_SetSRID(ST_MakePoint(101.15, 10.15), 4326), DATE '2025-12-10', 60, TIMESTAMPTZ '2025-12-10T10:00:00Z' FROM sites WHERE code = $7
+     SELECT id, $14::text, ST_SetSRID(ST_MakePoint(101.15, 10.15), 4326), DATE '2025-12-10', 60, TIMESTAMPTZ '2025-12-10T10:00:00Z' FROM sites WHERE code = $6
      RETURNING id::text, survey_ref`,
-    [...siteCodes, ...surveyRefs],
+    [siteCodes[0], siteCodes[1], siteCodes[2], siteCodes[3], siteCodes[5], siteCodes[6], ...surveyRefs],
   );
 
   // Attach two species to each active-site survey in Jan 2026 and Dec 2025 to verify non-double-counting.

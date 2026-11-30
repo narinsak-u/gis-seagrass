@@ -117,19 +117,19 @@ beforeAll(async () => {
 
   const insertedSurveys = await pool.query<{ id: string; survey_ref: string }>(
     `INSERT INTO surveys (site_id, survey_ref, geom, surveyed_on, cover_percent, note, photo_key, created_by, updated_by)
-     SELECT id, $6, ST_SetSRID(ST_MakePoint(100.15, 10.15), 4326), DATE '2026-02-10', 70, 'SECRET_NOTE_1', 'secret-photo-1.jpg', $12, $12 FROM sites WHERE code = $1
+     SELECT id, $5::text, ST_SetSRID(ST_MakePoint(100.15, 10.15), 4326), DATE '2026-02-10', 70, 'SECRET_NOTE_1', 'secret-photo-1.jpg', $11::uuid, $11::uuid FROM sites WHERE code = $1
      UNION ALL
-     SELECT id, $7, ST_SetSRID(ST_MakePoint(100.16, 10.16), 4326), DATE '2026-02-10', 80, 'SECRET_NOTE_2', 'secret-photo-2.jpg', $12, $12 FROM sites WHERE code = $1
+     SELECT id, $6::text, ST_SetSRID(ST_MakePoint(100.16, 10.16), 4326), DATE '2026-02-10', 80, 'SECRET_NOTE_2', 'secret-photo-2.jpg', $11::uuid, $11::uuid FROM sites WHERE code = $1
      UNION ALL
-     SELECT id, $8, ST_SetSRID(ST_MakePoint(100.14, 10.14), 4326), DATE '2020-01-15', 10, 'SECRET_NOTE_3', 'secret-photo-3.jpg', $12, $12 FROM sites WHERE code = $1
+     SELECT id, $7::text, ST_SetSRID(ST_MakePoint(100.14, 10.14), 4326), DATE '2020-01-15', 10, 'SECRET_NOTE_3', 'secret-photo-3.jpg', $11::uuid, $11::uuid FROM sites WHERE code = $1
      UNION ALL
-     SELECT id, $9, ST_SetSRID(ST_MakePoint(100.25, 10.15), 4326), DATE '2026-01-20', 40, 'SECRET_NOTE_4', 'secret-photo-4.jpg', $12, $12 FROM sites WHERE code = $2
+     SELECT id, $8::text, ST_SetSRID(ST_MakePoint(100.25, 10.15), 4326), DATE '2026-01-20', 40, 'SECRET_NOTE_4', 'secret-photo-4.jpg', $11::uuid, $11::uuid FROM sites WHERE code = $2
      UNION ALL
-     SELECT id, $10, ST_SetSRID(ST_MakePoint(100.45, 10.15), 4326), DATE '2026-03-01', 90, 'RETIRED_NOTE', 'retired.jpg', $12, $12 FROM sites WHERE code = $4
+     SELECT id, $9::text, ST_SetSRID(ST_MakePoint(100.45, 10.15), 4326), DATE '2026-03-01', 90, 'RETIRED_NOTE', 'retired.jpg', $11::uuid, $11::uuid FROM sites WHERE code = $3
      UNION ALL
-     SELECT id, $11, ST_SetSRID(ST_MakePoint(101.15, 10.15), 4326), DATE '2026-03-05', 60, 'P2_NOTE', 'p2.jpg', $12, $12 FROM sites WHERE code = $5
+     SELECT id, $10::text, ST_SetSRID(ST_MakePoint(101.15, 10.15), 4326), DATE '2026-03-05', 60, 'P2_NOTE', 'p2.jpg', $11::uuid, $11::uuid FROM sites WHERE code = $4
      RETURNING id::text, survey_ref`,
-    [...siteCodes, ...surveyRefs, userIds.admin],
+    [siteCodes[0], siteCodes[1], siteCodes[3], siteCodes[4], ...surveyRefs, userIds.admin],
   );
 
   // Attach both species (inserted in reverse alphabetical order) to TIE-1 and TIE-2
@@ -200,8 +200,11 @@ integration('GET /exports/sites.csv returns public active Sites ordered code ASC
     'version',
     'siteStatus',
   ]);
-  // '=' sorts before 'E' in ASCII/C collation, or verify code ASC matches DB order
-  expect(records.map((r) => r.code)).toStrictEqual([...records.map((r) => r.code)].sort());
+  const expectedOrder = (await pool!.query<{ code: string }>(
+    'SELECT code FROM sites WHERE province_code = $1 AND deleted_at IS NULL ORDER BY code ASC',
+    [provinceCodes[0]],
+  )).rows.map((r) => r.code);
+  expect(records.map((r) => r.code.replace(/^'/, ''))).toStrictEqual(expectedOrder);
   const byCode = new Map(records.map((r) => [r.code, r]));
 
   expect(byCode.get(siteCodes[0])).toStrictEqual({

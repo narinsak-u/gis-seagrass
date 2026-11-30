@@ -1,5 +1,5 @@
 import { Controller, Get, Query, Res, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiExtraModels, ApiOperation, ApiProduces, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiExtraModels, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { AuthGuard, Roles } from '../../auth/auth.module';
 import { ApiErrorEnvelope } from '../../platform/http';
 import { requireValidBbox } from '../../sites';
@@ -31,7 +31,6 @@ export class ExportsController {
   @Get('sites.csv')
   @ApiOperation({ description: 'Public bounded CSV export of active Sites ordered by code ascending (max 10,000 rows).' })
   @ApiQuery({ name: 'province', required: false, type: String, description: 'Optional 2-digit Province code' })
-  @ApiProduces('text/csv')
   @ApiResponse({ status: 200, description: 'Sites CSV attachment', content: { 'text/csv': { schema: { type: 'string' } } } })
   async sitesCsv(
     @Query() query: ExportProvinceQueryDto,
@@ -46,7 +45,6 @@ export class ExportsController {
   @ApiOperation({ description: 'Public bounded GeoJSON export of active Sites ordered by code ascending (max 2,000 features). Requires at least one of bbox or province.' })
   @ApiQuery({ name: 'bbox', required: false, type: String, description: 'minLon,minLat,maxLon,maxLat in WGS84 (required if province is omitted)' })
   @ApiQuery({ name: 'province', required: false, type: String, description: '2-digit Province code (required if bbox is omitted)' })
-  @ApiProduces('application/geo+json')
   @ApiResponse({ status: 200, description: 'Sites GeoJSON FeatureCollection attachment', content: { 'application/geo+json': { schema: EXPORT_SITE_FEATURE_COLLECTION_SCHEMA } } })
   @ApiResponse({ status: 400, description: 'INVALID_BBOX or VALIDATION_ERROR', schema: EXPORT_ERROR_SCHEMA })
   async sitesGeoJson(
@@ -71,7 +69,6 @@ export class ExportsController {
   @ApiQuery({ name: 'province', required: false, type: String, description: 'Optional 2-digit Province code' })
   @ApiQuery({ name: 'from', required: false, type: String, description: 'Inclusive Survey start date (YYYY-MM-DD)' })
   @ApiQuery({ name: 'to', required: false, type: String, description: 'Inclusive Survey end date (YYYY-MM-DD)' })
-  @ApiProduces('text/csv')
   @ApiResponse({ status: 200, description: 'Surveys CSV attachment', content: { 'text/csv': { schema: { type: 'string' } } } })
   @ApiResponse({ status: 401, description: 'UNAUTHORIZED', schema: EXPORT_ERROR_SCHEMA })
   @ApiResponse({ status: 403, description: 'FORBIDDEN', schema: EXPORT_ERROR_SCHEMA })
