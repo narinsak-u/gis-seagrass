@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { expect, test, type Download, type Page } from "@playwright/test";
+import { expect, test, type Download, type Locator, type Page } from "@playwright/test";
 import { apiToken, signIn } from "./auth-helper";
 
 const SITE_CODE = "TRG-001";
@@ -155,7 +155,7 @@ test("dashboard loads through gateway with summary, statuses, provinces, trends,
     );
   });
 
-  await page.getByLabel("Province").selectOption("82");
+  await page.getByLabel("Province", { exact: true }).selectOption("82");
   await expect(page).toHaveURL(/\/dashboard\?province=82$/);
   await page.getByLabel("Survey date from").fill("2026-01-01");
   await page.getByLabel("Survey date to").fill("2026-10-31");
@@ -174,7 +174,7 @@ test("dashboard loads through gateway with summary, statuses, provinces, trends,
 
   await page.reload();
   await expect(page).toHaveURL(/\/dashboard\?province=82&from=2026-01-01&to=2026-10-31$/);
-  await expect(page.getByLabel("Province")).toHaveValue("82");
+  await expect(page.getByLabel("Province", { exact: true })).toHaveValue("82");
   await expect(page.getByLabel("Survey date from")).toHaveValue("2026-01-01");
   await expect(page.getByLabel("Survey date to")).toHaveValue("2026-10-31");
   await expect(provinceRows).toHaveCount(1);
@@ -200,6 +200,16 @@ test("dashboard loads through gateway with summary, statuses, provinces, trends,
   await expect(trendSection.getByText(/No surveys recorded in .* for the active Province filter\./)).toBeVisible();
 });
 
+async function tabUntilFocused(page: Page, locator: Locator, maxTabs = 8): Promise<void> {
+  for (let step = 0; step < maxTabs; step += 1) {
+    await page.keyboard.press("Tab");
+    if (await locator.evaluate((el) => el === document.activeElement)) {
+      return;
+    }
+  }
+  await expect(locator).toBeFocused();
+}
+
 test("375px dashboard layout has no horizontal overflow and supports keyboard navigation", async ({
   page,
 }) => {
@@ -213,16 +223,13 @@ test("375px dashboard layout has no horizontal overflow and supports keyboard na
   );
   expect(hasOverflow).toBe(false);
 
-  // Keyboard navigation across filter controls and primary Map link
-  const provinceSelect = page.getByLabel("Province");
+  // Keyboard navigation across filter controls and primary Map link (date inputs have internal segments in Chromium)
+  const provinceSelect = page.getByLabel("Province", { exact: true });
   await provinceSelect.focus();
   await expect(provinceSelect).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByLabel("Survey date from")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByLabel("Survey date to")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Apply filters" })).toBeFocused();
+  await tabUntilFocused(page, page.getByLabel("Survey date from"));
+  await tabUntilFocused(page, page.getByLabel("Survey date to"));
+  await tabUntilFocused(page, page.getByRole("button", { name: "Apply filters" }));
 
   const mapLink = page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Map" });
   await mapLink.focus();
@@ -260,7 +267,7 @@ test("anonymous exports, GeoJSON Province gating, 413 handling, and direct API e
   await expect(page.getByTestId("export-feedback")).toHaveText("Downloaded sites.csv.");
 
   // Selecting a Province enables Sites GeoJSON and downloads a valid FeatureCollection
-  await page.getByLabel("Province").selectOption("82");
+  await page.getByLabel("Province", { exact: true }).selectOption("82");
   await expect(page).toHaveURL(/\/dashboard\?province=82$/);
   await expect(geoJsonBtn).toBeEnabled();
 
@@ -368,7 +375,7 @@ test("memory-only auth persists across Map and Dashboard routes and viewer/admin
   await expect(page.getByTestId("auth-role")).toHaveText("viewer");
 
   // Filter by Province 82 and explicit date range, then download Surveys CSV as viewer
-  await page.getByLabel("Province").selectOption("82");
+  await page.getByLabel("Province", { exact: true }).selectOption("82");
   await expect(page).toHaveURL(/\/dashboard\?province=82$/);
   await page.getByLabel("Survey date from").fill("2026-01-01");
   await page.getByLabel("Survey date to").fill("2026-10-31");
