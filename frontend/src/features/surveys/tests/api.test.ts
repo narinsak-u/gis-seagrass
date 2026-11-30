@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "@/src/lib/api";
-import { fetchSiteSurveys } from "../api";
+import { fetchSiteSurveys, updateSurvey } from "../api";
 import {
   buildSurveyPointCollection,
   isAuthorizedSurveyRole,
@@ -144,5 +144,50 @@ describe("fetchSiteSurveys", () => {
       code: "FORBIDDEN",
       message: "Role is not permitted to read survey history",
     });
+  });
+});
+
+describe("updateSurvey", () => {
+  const response = {
+    id: "12",
+    lon: 99.15,
+    lat: 7.35,
+    surveyed_on: "2025-04-01",
+    cover_percent: 70.25,
+    species: [],
+    note: null,
+    siteStatus: "good",
+  };
+
+  it("sends a partial PATCH with the explicit token and parses the write response", async () => {
+    const request = vi.spyOn(apiClient, "request").mockResolvedValue({
+      status: 200,
+      data: response,
+    } as never);
+
+    await expect(updateSurvey({
+      id: "12",
+      data: { note: null, species: [] },
+      token: "jwt-secret-token",
+    })).resolves.toEqual(response);
+
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      url: "/surveys/12",
+      method: "PATCH",
+      data: { note: null, species: [] },
+      headers: { Authorization: "Bearer jwt-secret-token" },
+    }));
+  });
+
+  it("rejects an invalid Survey write response", async () => {
+    vi.spyOn(apiClient, "request").mockResolvedValue({
+      status: 200,
+      data: { ...response, siteStatus: "unknown" },
+    } as never);
+    await expect(updateSurvey({
+      id: "12",
+      data: { cover_percent: 70.25 },
+      token: "some-token",
+    })).rejects.toMatchObject({ code: "INVALID_API_RESPONSE" });
   });
 });

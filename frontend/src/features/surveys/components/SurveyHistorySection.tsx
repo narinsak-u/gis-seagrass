@@ -2,6 +2,7 @@
 
 import type { SiteDetailFeature } from "@/src/features/sites/types";
 import type { SurveyHistoryState } from "../types";
+import { SurveyEditor } from "./editor/SurveyEditor";
 
 export interface SurveyHistorySectionProps {
   site: SiteDetailFeature;
@@ -199,6 +200,7 @@ export function SurveyHistorySection({
                   <span className="shrink-0 rounded-full bg-[#E8F4F4] px-2 py-0.5 text-[11px] font-medium text-[#0B5555] tabular-nums">
                     {COVER_FORMATTER.format(item.cover_percent)}% cover
                   </span>
+                  <SurveyEditor item={item} siteCode={site.properties.code} />
                 </div>
 
                 <dl className="mt-2 grid grid-cols-1 gap-y-1.5 text-[11px] sm:grid-cols-2 sm:gap-x-3">

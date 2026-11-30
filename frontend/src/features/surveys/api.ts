@@ -1,6 +1,16 @@
 import { apiRequest, ApiClientError } from "@/src/lib/api";
 import { DEFAULT_SURVEY_PAGE_SIZE, type SurveyPageResponse } from "./types";
-import { surveyPageSchema } from "./schema";
+import {
+  surveyPageSchema,
+  surveyWriteResponseSchema,
+  type SurveyWriteResponse,
+} from "./schema";
+export type { SurveyWriteResponse } from "./schema";
+
+export type UpdateSurveyInput = Partial<Pick<
+  SurveyWriteResponse,
+  "lon" | "lat" | "surveyed_on" | "cover_percent" | "species" | "note"
+>>;
 
 export interface FetchSiteSurveysParams {
   code: string;
@@ -27,6 +37,32 @@ export async function fetchSiteSurveys({
       0,
       "INVALID_API_RESPONSE",
       "The API returned an invalid Survey page response",
+    );
+  }
+  return result.data;
+}
+
+export interface UpdateSurveyParams {
+  id: string;
+  data: UpdateSurveyInput;
+  token: string;
+}
+
+export async function updateSurvey({
+  id,
+  data,
+  token,
+}: UpdateSurveyParams): Promise<SurveyWriteResponse> {
+  const payload = await apiRequest<unknown>(
+    `/surveys/${encodeURIComponent(id)}`,
+    { method: "PATCH", data, token },
+  );
+  const result = surveyWriteResponseSchema.safeParse(payload);
+  if (!result.success) {
+    throw new ApiClientError(
+      0,
+      "INVALID_API_RESPONSE",
+      "The API returned an invalid Survey response",
     );
   }
   return result.data;
