@@ -11,7 +11,7 @@ Browser → Caddy → Next.js
 
 Caddy serves the web app and forwards `/api/*` requests to NestJS after removing `/api`. The frontend groups UI and data access by feature. Axios handles HTTP requests, Zod validates API responses, TanStack Query manages server data, and Zustand holds workspace and session state.
 
-The NestJS backend uses `domain/`, `application/`, `infrastructure/`, and `presentation/` layers in the auth, sites, and surveys features. `site-survey-workflows/` coordinates transactions that span Sites and Surveys. The standalone importer reuses those write rules without starting NestJS. Startup applies migrations and imports seed data before opening the API.
+The NestJS backend uses `domain/`, `application/`, `infrastructure/`, and `presentation/` layers across its business features (`auth`, `sites`, `surveys`, `dashboard`, `exports`). `site-survey-workflows/` coordinates transactions that span Sites and Surveys. The standalone importer reuses those write rules without starting NestJS. Startup applies migrations and imports seed data before opening the API.
 
 ## Technology stack
 
@@ -33,6 +33,8 @@ The NestJS backend uses `domain/`, `application/`, `infrastructure/`, and `prese
 │   │   ├── auth/                 # Authentication and access control
 │   │   ├── sites/                # Site and Province APIs
 │   │   ├── surveys/              # Survey API and status queries
+│   │   ├── dashboard/            # Analytics dashboard aggregation APIs
+│   │   ├── exports/              # Bounded CSV and GeoJSON export APIs
 │   │   ├── site-survey-workflows/ # Cross-feature transactions
 │   │   ├── import/               # Seed parsers and importer
 │   │   ├── platform/             # Database, health, HTTP, errors
@@ -41,8 +43,8 @@ The NestJS backend uses `domain/`, `application/`, `infrastructure/`, and `prese
 │   └── tests/                    # Unit and PostGIS integration tests
 ├── frontend/
 │   ├── src/
-│   │   ├── app/                  # Next.js routes and providers
-│   │   ├── features/             # Auth, map, sites, surveys, provinces
+│   │   ├── app/                  # Next.js routes (/ and /dashboard) and providers
+│   │   ├── features/             # Auth, map, sites, surveys, provinces, dashboard, exports
 │   │   └── lib/                  # Shared API client
 │   ├── e2e/                      # Playwright tests
 │   └── scripts/                  # E2E support scripts
@@ -129,6 +131,13 @@ The response contains a Bearer access token. Login is limited to 20 attempts per
 | `GET /api/sites/:code/surveys` | Viewer, Editor, Admin | Paginated Survey history |
 | `POST /api/sites`, `PATCH /api/sites/:code`, `DELETE /api/sites/:code` | Admin | Create, update, or retire a Site |
 | `POST /api/sites/:code/surveys`, `PATCH /api/surveys/:id`, `DELETE /api/surveys/:id` | Admin | Create, update, or delete a Survey |
+| `GET /api/dashboard/summary?province=&from=&to=` | Public | Active Site count/area and date-filtered Survey count |
+| `GET /api/dashboard/site-status?province=` | Public | Current Site status counts across all 5 canonical statuses |
+| `GET /api/dashboard/provinces?province=` | Public | Per-Province active Site counts and areas (including 0-Site Provinces) |
+| `GET /api/dashboard/survey-trends?province=&from=&to=` | Public | Continuous zero-filled monthly mean Survey cover trend |
+| `GET /api/exports/sites.csv?province=` | Public | Bounded active Site CSV (max 10,000 rows) |
+| `GET /api/exports/surveys.csv?province=&from=&to=` | Viewer, Editor, Admin | Bounded Survey CSV for active Sites (max 10,000 rows) |
+| `GET /api/exports/sites.geojson?bbox=&province=` | Public | Scoped (`bbox` and/or `province`) active Site GeoJSON (max 2,000 Sites) |
 
 Sites use soft deletion; their codes remain reserved, and Sites with Surveys cannot be deleted. Site creation and geometry updates require valid geometry with positive-area overlap with a Province. Updates require the current Site version; stale versions return `409 VERSION_CONFLICT`.
 
@@ -140,7 +149,14 @@ Site status is calculated from the average Survey cover on its latest survey dat
 
 The map loads Sites and Provinces for the current viewport. Search, filters, and pagination apply only to the loaded Sites, not a nationwide catalogue. Selecting a table row zooms to its Site; selecting a polygon opens its details.
 
-Sign in to view Survey history and plot its loaded observation points. Admins can create, rename, edit boundaries, and retire Sites, and create, edit, or delete Surveys from the map. Anonymous users can browse Sites; Viewer and Editor accounts can also view Survey history, but only Admins can write. The UI uses keyboard-accessible editing controls and adapts to narrow screens. The map uses OpenFreeMap tiles and needs network access; dashboards and exports are not included.
+Sign in to view Survey history and plot its loaded observation points. Admins can create, rename, edit boundaries, and retire Sites, and create, edit, or delete Surveys from the map. Anonymous users can browse Sites; Viewer and Editor accounts can also view Survey history, but only Admins can write. The UI uses keyboard-accessible editing controls and adapts to narrow screens. The map uses OpenFreeMap tiles and needs network access.
+
+## Dashboard and exports
+
+The `/dashboard` route is reachable from the shared `Map` / `Dashboard` header navigation; in-memory authentication state persists across routes. Filters (`province`, `from`, `to`) synchronize with the URL query string and work at 375 px with keyboard access.
+
+- **Metric semantics:** Active Site count, **Sum of Site areas** (sum of stored `area_rai`; Sites may overlap), Province breakdown (ordered by Province code ascending, including 0-Site Provinces), and current Site status remain all-time/current under the optional 2-digit `province` filter. Date filters (`from` and `to`, supplied together or omitted) scope only `Surveys in period` and the monthly cover trend (binned by `surveyed_on`, defaulting to the last 12 calendar months in `Asia/Bangkok` and capped at 120 calendar months, with empty months zero-filled as `averageCoverPercent: null, surveyCount: 0`).
+- **Bounded exports:** `sites.csv` and `surveys.csv` return UTF-8 BOM CSV (`\r\n`, RFC 4180 quoting, text-only formula neutralization) capped at 10,000 rows; omitting `from`/`to` on `surveys.csv` exports all matching Surveys up to the cap with sorted `|`-joined species codes. `sites.geojson` requires `bbox` and/or `province` (`400 VALIDATION_ERROR` when both are omitted, `400 INVALID_BBOX` when malformed) and is capped at 2,000 Sites. Exceeding any export cap returns `413 EXPORT_LIMIT_EXCEEDED` before serialization without truncating results.
 
 ## Development and tests
 
