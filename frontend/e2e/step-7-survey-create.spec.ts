@@ -162,9 +162,10 @@ test("admin creates a dated Survey and sees server validation and refreshed read
   await expect(pointLayer).toContainText("plotted");
 
   await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(pointLayer).toContainText("Selected site");
   await signIn(page, "viewer");
   await expect(detail.getByRole("button", { name: "Record Survey" })).toHaveCount(0);
-  await expect(pointLayer).toContainText("Selected site");
+  await expect(pointLayer).toContainText("plotted");
   await page.getByRole("button", { name: "Sign out" }).click();
   await signIn(page, "editor");
   await expect(detail.getByRole("button", { name: "Record Survey" })).toHaveCount(0);

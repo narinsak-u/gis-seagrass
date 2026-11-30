@@ -133,8 +133,8 @@ test("only admins edit loaded Survey history and saved edits refresh history, st
     const longitude = form.getByLabel("Longitude");
     const latitude = form.getByLabel("Latitude");
     const date = todayInThailand();
-    const newLon = Number((original.lon + 0.0001).toFixed(6));
-    const newLat = Number((original.lat + 0.0001).toFixed(6));
+    const newLon = Number((original.lon + 0.001).toFixed(6));
+    const newLat = Number((original.lat + 0.0008).toFixed(6));
 
     await speciesInput.fill(`NO-SUCH-SPECIES-${Date.now()}`);
     const unknownSpeciesResponse = page.waitForResponse((response) =>
@@ -173,8 +173,9 @@ test("only admins edit loaded Survey history and saved edits refresh history, st
       lon: newLon,
       lat: newLat,
       cover_percent: 100,
-      species: [],
     });
+    if (original.species.length === 0) expect(patch).not.toHaveProperty("species");
+    else expect(patch.species).toEqual([]);
     if (original.note === null) expect(patch).not.toHaveProperty("note");
     else expect(patch.note).toBeNull();
     const saved = await savedResponse.json();
