@@ -7,6 +7,9 @@ Terms for monitored seagrass areas in this system.
 **Site**:
 A monitored seagrass area identified by a code and geographic boundary.
 
+**Site retirement**:
+The end of active monitoring for a Site without linked Surveys, while preserving its historical identity and reserved code.
+
 **Soft-deleted site**:
 A site retained as a historical record but no longer active. Its code remains reserved.
 
