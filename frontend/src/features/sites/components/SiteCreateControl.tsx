@@ -10,6 +10,7 @@ import { createSite } from "../api";
 import { parseSiteGeometryCoordinates } from "../site-creation";
 import type { SiteGeometry } from "../types";
 import { useQueryClient } from "@tanstack/react-query";
+import { dashboardQueryKeys } from "@/src/features/dashboard/hooks/dashboard-query";
 import { siteQueryKeys } from "../hooks/site-detail-query";
 
 interface SiteCreateControlProps {
@@ -194,6 +195,7 @@ export function SiteCreateControl({ getMap, onModeChange }: SiteCreateControlPro
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: siteQueryKeys.detail(created.properties.code), exact: true }),
         queryClient.invalidateQueries({ queryKey: ["sites", "viewport"] }),
+        queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all }),
       ]);
       const latest = useAuthStore.getState();
       if (latest.token !== requestToken || latest.sessionEpoch !== epoch || latest.user?.role !== "admin") return;

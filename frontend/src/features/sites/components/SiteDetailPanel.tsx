@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiClientError } from "@/src/lib/api";
 import { useAuthStore } from "@/src/features/auth/auth-store";
+import { dashboardQueryKeys } from "@/src/features/dashboard/hooks/dashboard-query";
 import { renameSite, retireSite, updateSiteGeometry } from "../api";
 import { fetchFreshSiteDetail, invalidateSiteQueries, siteQueryKeys } from "../hooks/site-detail-query";
 import { siteNameSchema, siteWriteResponseSchema, type SiteWriteFeature } from "../schema";
@@ -374,6 +375,7 @@ export function SiteDetailPanel({
       if (session.token !== requestToken || session.sessionEpoch !== epoch) return;
       queryClient.removeQueries({ queryKey: siteQueryKeys.detail(code), exact: true });
       void queryClient.invalidateQueries({ queryKey: ["sites", "viewport"] });
+      void queryClient.invalidateQueries({ queryKey: dashboardQueryKeys.all });
       if (isCurrentRequest(id, code, requestToken, epoch)) onClose();
     } catch (error) {
       if (error instanceof ApiClientError && error.status === 401) {
