@@ -1,5 +1,10 @@
 import { apiRequest, ApiClientError } from "@/src/lib/api";
-import { siteDetailSchema, siteFeatureCollectionSchema } from "./schema";
+import {
+  siteDetailSchema,
+  siteFeatureCollectionSchema,
+  siteNameSchema,
+  siteWriteResponseSchema,
+} from "./schema";
 import type { SiteDetailFeature, SiteFeatureCollection } from "./types";
 
 export interface FetchActiveSitesParams {
@@ -48,6 +53,39 @@ export async function fetchSiteDetail({
       0,
       "INVALID_API_RESPONSE",
       "The API returned an invalid Site detail response",
+    );
+  }
+  return result.data;
+}
+
+export interface RenameSiteParams {
+  code: string;
+  name: string;
+  version: number;
+  token: string;
+  signal?: AbortSignal;
+}
+
+export async function renameSite({
+  code,
+  name,
+  version,
+  token,
+  signal,
+}: RenameSiteParams) {
+  const validatedName = siteNameSchema.parse(name);
+  const payload = await apiRequest<unknown>(`/sites/${encodeURIComponent(code)}`, {
+    method: "PATCH",
+    data: { name: validatedName, version },
+    token,
+    signal,
+  });
+  const result = siteWriteResponseSchema.safeParse(payload);
+  if (!result.success || result.data.properties.code !== code) {
+    throw new ApiClientError(
+      0,
+      "INVALID_API_RESPONSE",
+      "The API returned an invalid Site write response",
     );
   }
   return result.data;

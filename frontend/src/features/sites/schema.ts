@@ -1,6 +1,24 @@
 import { z } from "zod";
-import { SITE_STATUS_VALUES } from "./status";
 import { geometrySchema } from "../shared/geometry-schema";
+import { SITE_STATUS_VALUES } from "./status";
+
+export const siteNameSchema = z.string().trim().min(1, "Enter a Site name.");
+
+const siteWritePropertiesSchema = z.object({
+  code: z.string().min(1),
+  name: z.string().min(1),
+  province_code: z.string().min(1),
+  area_rai: z.number().finite(),
+  version: z.number().int().finite(),
+});
+
+export const siteWriteResponseSchema = z.object({
+  type: z.literal("Feature"),
+  geometry: geometrySchema,
+  properties: siteWritePropertiesSchema,
+});
+
+export type SiteWriteFeature = z.infer<typeof siteWriteResponseSchema>;
 
 export const siteFeatureSchema = z.object({
   type: z.literal("Feature"),

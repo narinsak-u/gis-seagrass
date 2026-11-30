@@ -1,9 +1,16 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { fetchSiteDetail } from "../api";
 
 export const siteQueryKeys = {
   detail: (code: string) => ["sites", "detail", code] as const,
 };
+
+export async function invalidateSiteQueries(client: QueryClient, code: string) {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: siteQueryKeys.detail(code), exact: true }),
+    client.invalidateQueries({ queryKey: ["sites", "viewport"] }),
+  ]);
+}
 
 export function siteDetailQueryOptions(code: string) {
   return queryOptions({

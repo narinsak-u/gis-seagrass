@@ -1,6 +1,12 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ApiClientError } from "@/src/lib/api";
+import { useAuthStore } from "@/src/features/auth/auth-store";
+import { fetchSiteDetail, renameSite } from "../api";
+import { invalidateSiteQueries } from "../hooks/site-detail-query";
+import { siteNameSchema, siteWriteResponseSchema, type SiteWriteFeature } from "../schema";
 import { getSiteStatusMeta } from "../status";
 import { formatProvinceLabel, type ProvinceNameLookup } from "../filtering";
 import type { SiteDetailState } from "../detail";
@@ -32,6 +38,167 @@ export function SiteDetailPanel({
   onRetry,
   renderSurveyHistory,
 }: SiteDetailPanelProps) {
+  const token = useAuthStore((state) => state.token);
+  const sessionEpoch = useAuthStore((state) => state.sessionEpoch);
+  const role = useAuthStore((state) => state.user?.role);
+  const handleUnauthorized = useAuthStore((state) => state.handleUnauthorized);
+  const queryClient = useQueryClient();
+  const requestId = useRef(0);
+  const mutationPending = useRef(false);
+  const selectedCode = detailState.selectedCode;
+  const selectedCodeRef = useRef(selectedCode);
+  selectedCodeRef.current = selectedCode;
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [isLoadingEditor, setIsLoadingEditor] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isReloadingConflict, setIsReloadingConflict] = useState(false);
+  const [editorName, setEditorName] = useState("");
+  const [editorVersion, setEditorVersion] = useState<number | null>(null);
+  const [editorError, setEditorError] = useState<string | null>(null);
+  const [conflictSite, setConflictSite] = useState<SiteWriteFeature | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    requestId.current += 1;
+    mutationPending.current = false;
+    setEditorOpen(false);
+    setIsLoadingEditor(false);
+    setIsSaving(false);
+    setIsReloadingConflict(false);
+    setEditorName("");
+    setEditorVersion(null);
+    setEditorError(null);
+    setConflictSite(null);
+    setSuccessMessage(null);
+  }, [selectedCode, token, sessionEpoch]);
+
+  function isCurrentRequest(id: number, code: string, requestToken: string, epoch: number) {
+    const session = useAuthStore.getState();
+    return (
+      requestId.current === id &&
+      selectedCodeRef.current === code &&
+      session.token === requestToken &&
+      session.sessionEpoch === epoch
+    );
+  }
+
+  async function openEditor() {
+    const code = selectedCode;
+    if (!code || role !== "admin" || !token) return;
+    const id = ++requestId.current;
+    const requestToken = token;
+    const epoch = sessionEpoch;
+    setEditorOpen(true);
+    setIsLoadingEditor(true);
+    setEditorError(null);
+    setConflictSite(null);
+    setSuccessMessage(null);
+    try {
+      const freshSite = await fetchSiteDetail({ code });
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      setEditorName(freshSite.properties.name);
+      setEditorVersion(freshSite.properties.version);
+    } catch (error) {
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      setEditorError(error instanceof Error ? error.message : "Unable to load the latest Site name.");
+    } finally {
+      if (isCurrentRequest(id, code, requestToken, epoch)) setIsLoadingEditor(false);
+    }
+  }
+
+  async function reloadConflictSite() {
+    const code = selectedCode;
+    if (!code || !token || role !== "admin") return;
+    const id = ++requestId.current;
+    const requestToken = token;
+    const epoch = sessionEpoch;
+    setIsReloadingConflict(true);
+    setEditorError(null);
+    try {
+      const latest = await fetchSiteDetail({ code });
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      setEditorName(latest.properties.name);
+      setEditorVersion(latest.properties.version);
+      setConflictSite(null);
+      setEditorError(null);
+    } catch (error) {
+      if (isCurrentRequest(id, code, requestToken, epoch)) {
+        setEditorError(error instanceof Error ? error.message : "Unable to reload the current Site.");
+      }
+    } finally {
+      if (isCurrentRequest(id, code, requestToken, epoch)) setIsReloadingConflict(false);
+    }
+  }
+
+  async function saveRename(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const code = selectedCode;
+    if (!code || role !== "admin" || !token || editorVersion === null || mutationPending.current) return;
+    const parsedName = siteNameSchema.safeParse(editorName);
+    if (!parsedName.success) {
+      setEditorError(parsedName.error.issues[0]?.message ?? "Enter a Site name.");
+      return;
+    }
+    const id = ++requestId.current;
+    const requestToken = token;
+    const epoch = sessionEpoch;
+    mutationPending.current = true;
+    setIsSaving(true);
+    setEditorError(null);
+    setConflictSite(null);
+    try {
+      await renameSite({
+        code,
+        name: parsedName.data,
+        version: editorVersion,
+        token: requestToken,
+      });
+      const session = useAuthStore.getState();
+      if (session.token !== requestToken || session.sessionEpoch !== epoch) return;
+      void invalidateSiteQueries(queryClient, code);
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      setEditorOpen(false);
+      setSuccessMessage("Site name saved.");
+    } catch (error) {
+      if (!isCurrentRequest(id, code, requestToken, epoch)) return;
+      if (error instanceof ApiClientError && error.status === 401) {
+        handleUnauthorized(error.message, requestToken, epoch);
+        return;
+      }
+      if (error instanceof ApiClientError && error.code === "VERSION_CONFLICT") {
+        const current = siteWriteResponseSchema.safeParse(error.details.current);
+        setConflictSite(current.success && current.data.properties.code === code ? current.data : null);
+        setEditorError("Another admin changed this Site. Inspect or reload the current version before saving again.");
+      } else if (error instanceof ApiClientError && error.status === 403) {
+        setEditorError("Forbidden: your account cannot rename this Site.");
+      } else {
+        setEditorError(error instanceof Error ? error.message : "Unable to save the Site name. Try again.");
+      }
+    } finally {
+      if (requestId.current === id) {
+        mutationPending.current = false;
+        if (isCurrentRequest(id, code, requestToken, epoch)) setIsSaving(false);
+      }
+    }
+  }
+
+  function cancelEditor() {
+    if (isSaving || isLoadingEditor || isReloadingConflict) return;
+    requestId.current += 1;
+    setEditorOpen(false);
+    setEditorError(null);
+    setConflictSite(null);
+  }
+
+  function useConflictVersion() {
+    if (!conflictSite) return;
+    setEditorName(conflictSite.properties.name);
+    setEditorVersion(conflictSite.properties.version);
+    setConflictSite(null);
+    setEditorError(null);
+  }
+
+
   if (!detailState.selectedCode) {
     return null;
   }
@@ -41,7 +208,6 @@ export function SiteDetailPanel({
   const statusMeta = displayProps
     ? getSiteStatusMeta(displayProps.siteStatus)
     : null;
-
   return (
     <section
       aria-label="Site detail"
@@ -84,6 +250,17 @@ export function SiteDetailPanel({
             Code: <span className="font-medium text-[#0F292E]">{detailState.selectedCode}</span>
           </p>
         </div>
+
+          {role === "admin" && detail && !editorOpen && (
+            <button
+              type="button"
+              onClick={openEditor}
+              disabled={!token}
+              className="mt-2 rounded-lg border border-[#0D6E6E]/40 bg-[#E7F1F2] px-2.5 py-1 text-xs font-semibold text-[#0D5555] hover:bg-[#D8E9EA] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
+            >
+              Edit Site
+            </button>
+          )}
 
         <button
           type="button"
@@ -197,6 +374,103 @@ export function SiteDetailPanel({
             </div>
           )}
         </div>
+      )}
+
+      {successMessage && (
+        <p role="status" aria-live="polite" className="mt-3 rounded-lg bg-[#E7F4ED] px-3 py-2 text-[#1D6339]">
+          {successMessage}
+        </p>
+      )}
+
+      {editorOpen && role === "admin" && (
+        <form
+          aria-label="Edit Site name"
+          onSubmit={saveRename}
+          className="mt-3 space-y-3 rounded-lg border border-[#86B9BA] bg-[#F6FBFB] p-3"
+        >
+          <div>
+            <h3 className="font-semibold text-[#0F292E]">Edit Site name</h3>
+            {isLoadingEditor ? (
+              <p role="status" aria-live="polite" className="mt-1 text-[#436066]">
+                Loading the latest Site name…
+              </p>
+            ) : (
+              <>
+                <label htmlFor="site-name-editor" className="mt-2 block text-[#436066]">
+                  Site name
+                </label>
+                <input
+                  id="site-name-editor"
+                  name="name"
+                  value={editorName}
+                  onChange={(event) => {
+                    setEditorName(event.target.value);
+                    setEditorError(null);
+                  }}
+                  disabled={isSaving || isReloadingConflict}
+                  aria-invalid={Boolean(editorError && !conflictSite)}
+                  aria-describedby={editorError ? "site-name-editor-error" : undefined}
+                  className="mt-1 w-full rounded-lg border border-[#A9C1C5] bg-white px-3 py-2 text-sm text-[#0F292E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E] disabled:bg-[#F1F4F4]"
+                />
+              </>
+            )}
+          </div>
+
+          {editorError && (
+            <div id="site-name-editor-error" role="alert" className="rounded-lg border border-[#E5B8AF] bg-[#FFF8F6] p-2.5 text-[#5E1E11]">
+              <p>{editorError}</p>
+              {conflictSite && (
+                <div className="mt-2 space-y-2">
+                  <p>
+                    Current Site: <strong>{conflictSite.properties.name}</strong>
+                    {" "} (version {conflictSite.properties.version})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={useConflictVersion}
+                    disabled={isSaving}
+                    className="rounded-lg border border-[#8F2F1B]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#702313] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8F2F1B]"
+                  >
+                    Use current version
+                  </button>
+                </div>
+              )}
+              {editorError.includes("Another admin changed") && (
+                <button
+                  type="button"
+                  onClick={reloadConflictSite}
+                  disabled={isReloadingConflict || isSaving}
+                  className="mt-2 rounded-lg border border-[#8F2F1B]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#702313] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8F2F1B]"
+                >
+                  {isReloadingConflict ? "Reloading current Site…" : "Reload current Site"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {isSaving && (
+            <p role="status" aria-live="polite" className="text-[#436066]">
+              Saving Site name…
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={isLoadingEditor || isSaving || isReloadingConflict || editorVersion === null}
+              className="rounded-lg bg-[#0D6E6E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0A5858] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
+            >
+              {isSaving ? "Saving…" : "Save name"}
+            </button>
+            <button
+              type="button"
+              onClick={cancelEditor}
+              disabled={isSaving || isLoadingEditor || isReloadingConflict}
+              className="rounded-lg border border-[#CFDDE0] bg-white px-3 py-1.5 text-xs font-medium text-[#0F292E] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
     </section>
   );
