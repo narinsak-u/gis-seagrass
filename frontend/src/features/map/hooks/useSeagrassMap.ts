@@ -85,30 +85,40 @@ export function useSeagrassMap({
   onSelectSite,
   onMapReady,
   onBasemapError,
+  siteSelectionEnabled = true,
+  surveyPointPlacementEnabled = false,
+  onSurveyPointPlace,
 }: SeagrassMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const surveyPopupRef = useRef<maplibregl.Popup | null>(null);
+  const surveyPlacementMarkerRef = useRef<maplibregl.Marker | null>(null);
   const layersReadyRef = useRef(false);
   const latestSitesRef = useRef<SiteFeatureCollection>(EMPTY_FEATURE_COLLECTION);
   const latestProvincesRef = useRef<ProvinceFeatureCollection>(EMPTY_PROVINCE_COLLECTION);
   const latestSurveyPointsRef = useRef<SurveyPointFeatureCollection>(EMPTY_SURVEY_POINT_COLLECTION);
+  const siteSelectionEnabledRef = useRef(siteSelectionEnabled);
+  const surveyPointPlacementEnabledRef = useRef(surveyPointPlacementEnabled);
   const latestSelectedCodeRef = useRef<string | null>(selectedSiteCode);
 
   const onInitialBoundsRef = useRef(onInitialBounds);
   const onSettledBoundsRef = useRef(onSettledBounds);
   const onSelectSiteRef = useRef(onSelectSite);
+  const onSurveyPointPlaceRef = useRef(onSurveyPointPlace);
   const onMapReadyRef = useRef(onMapReady);
   const onBasemapErrorRef = useRef(onBasemapError);
 
   onInitialBoundsRef.current = onInitialBounds;
   onSettledBoundsRef.current = onSettledBounds;
   onSelectSiteRef.current = onSelectSite;
+  onSurveyPointPlaceRef.current = onSurveyPointPlace;
   onMapReadyRef.current = onMapReady;
   onBasemapErrorRef.current = onBasemapError;
   latestSitesRef.current = sites ?? EMPTY_FEATURE_COLLECTION;
   latestProvincesRef.current = provinces ?? EMPTY_PROVINCE_COLLECTION;
   latestSurveyPointsRef.current = surveyPoints ?? EMPTY_SURVEY_POINT_COLLECTION;
+  siteSelectionEnabledRef.current = siteSelectionEnabled;
+  surveyPointPlacementEnabledRef.current = surveyPointPlacementEnabled;
   latestSelectedCodeRef.current = selectedSiteCode;
 
   useEffect(() => {
@@ -162,6 +172,7 @@ export function useSeagrassMap({
     };
 
     const handleSurveyPointClick = (event: maplibregl.MapLayerMouseEvent) => {
+      if (surveyPointPlacementEnabledRef.current) return;
       const feature = event.features?.[0];
       if (!feature || feature.geometry.type !== "Point") return;
       const coords = feature.geometry.coordinates as [number, number];
@@ -191,6 +202,7 @@ export function useSeagrassMap({
         });
         if (pointHits.length > 0) return;
       }
+      if (surveyPointPlacementEnabledRef.current || !siteSelectionEnabledRef.current) return;
       const feature = event.features?.[0];
       if (!feature || !onSelectSiteRef.current) return;
       const code = feature.properties?.code;
@@ -204,17 +216,19 @@ export function useSeagrassMap({
     };
 
     const handleMouseEnter = () => {
+      if (surveyPointPlacementEnabledRef.current) return;
       if (onSelectSiteRef.current) {
         map.getCanvas().style.cursor = "pointer";
       }
     };
 
     const handleSurveyMouseEnter = () => {
+      if (surveyPointPlacementEnabledRef.current) return;
       map.getCanvas().style.cursor = "pointer";
     };
 
     const handleMouseLeave = () => {
-      map.getCanvas().style.cursor = "";
+      map.getCanvas().style.cursor = surveyPointPlacementEnabledRef.current ? "crosshair" : "";
     };
 
     const handleMapError = (event: maplibregl.ErrorEvent) => {
@@ -253,6 +267,27 @@ export function useSeagrassMap({
       mapRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !surveyPointPlacementEnabled) return;
+    const handlePlacementClick = (event: maplibregl.MapMouseEvent) => {
+      const coordinates: [number, number] = [event.lngLat.lng, event.lngLat.lat];
+      surveyPlacementMarkerRef.current?.remove();
+      surveyPlacementMarkerRef.current = new maplibregl.Marker({ color: "#D97706" })
+        .setLngLat(coordinates)
+        .addTo(map);
+      onSurveyPointPlaceRef.current?.(coordinates);
+    };
+    map.getCanvas().style.cursor = "crosshair";
+    map.on("click", handlePlacementClick);
+    return () => {
+      map.off("click", handlePlacementClick);
+      surveyPlacementMarkerRef.current?.remove();
+      surveyPlacementMarkerRef.current = null;
+      map.getCanvas().style.cursor = "";
+    };
+  }, [surveyPointPlacementEnabled]);
 
   useEffect(() => {
     const map = mapRef.current;

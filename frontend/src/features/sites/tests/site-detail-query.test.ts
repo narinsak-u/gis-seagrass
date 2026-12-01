@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/src/lib/api";
 import { describe, expect, it } from "vitest";
-import { siteDetailQueryOptions } from "../hooks/site-detail-query";
+import { fetchFreshSiteDetail, siteDetailQueryOptions } from "../hooks/site-detail-query";
 
 const site = {
   type: "Feature" as const,
@@ -41,6 +41,35 @@ describe("site detail query", () => {
       expect(second).toBe(first);
       expect(requestedUrl).toBe("/sites/TRG-001");
       expect(calls).toBe(1);
+    } finally {
+      apiClient.defaults.adapter = previousAdapter;
+      client.clear();
+    }
+  });
+
+  it("refreshes and caches each explicitly fresh detail fetch", async () => {
+    let calls = 0;
+    const previousAdapter = apiClient.defaults.adapter;
+    apiClient.defaults.adapter = async (config) => {
+      calls += 1;
+      return {
+        data: { ...site, properties: { ...site.properties, name: `Fresh ${calls}` } },
+        status: 200,
+        statusText: "OK",
+        headers: {},
+        config,
+      };
+    };
+    const client = new QueryClient();
+
+    try {
+      const first = await fetchFreshSiteDetail(client, "TRG-001");
+      const second = await fetchFreshSiteDetail(client, "TRG-001");
+
+      expect(first.properties.name).toBe("Fresh 1");
+      expect(second.properties.name).toBe("Fresh 2");
+      expect(client.getQueryData(siteDetailQueryOptions("TRG-001").queryKey)).toEqual(second);
+      expect(calls).toBe(2);
     } finally {
       apiClient.defaults.adapter = previousAdapter;
       client.clear();

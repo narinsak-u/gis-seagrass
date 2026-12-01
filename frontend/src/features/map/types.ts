@@ -18,4 +18,9 @@ export interface SeagrassMapProps {
   onSelectSite?: (feature: SiteFeature) => void;
   onMapReady?: (map: maplibregl.Map) => void;
   onBasemapError?: (message: string) => void;
+  siteSelectionEnabled?: boolean;
+  /** Enables temporary map point placement for Survey creation. */
+  surveyPointPlacementEnabled?: boolean;
+  /** Receives WGS84 longitude/latitude selected in Survey placement mode. */
+  onSurveyPointPlace?: (coordinates: [number, number]) => void;
 }

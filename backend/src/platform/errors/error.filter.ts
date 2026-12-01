@@ -81,6 +81,8 @@ function applicationStatus(code: string): number {
     case 'SURVEYS_OUTSIDE':
     case 'SITE_HAS_SURVEYS':
       return 409;
+    case 'EXPORT_LIMIT_EXCEEDED':
+      return 413;
     case 'OUTSIDE_COVERAGE':
     case 'OUTSIDE_SITE':
       return 422;

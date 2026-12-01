@@ -16,11 +16,11 @@ Before beginning Step 6, the preparatory backend architecture refactors in [`bac
 | `step-4-survey-api.md` | Survey CRUD, distance rule, status | Required | Implemented and verified |
 | `step-5-auth-concurrency.md` | JWT, RBAC, optimistic locking | Required | Implemented and verified |
 | `step-6-map-ui.md` | MapLibre map, synchronized viewport list and filters | Required | Implemented and verified |
-| `step-7-map-editing.md` | Map interactions and editing | Optional | Skipped |
-| `step-8-dashboard-export.md` | Aggregation, dashboard, exports | Optional | Skipped |
+| `step-7-map-editing.md` | Map interactions and editing | Optional | Implemented and verified |
+| `step-8-dashboard-export.md` | Aggregation, dashboard, exports | Optional | Implemented and locally verified |
 | `step-9-production.md` | Caddy gateway, login throttling, Playwright E2E, path-scoped CI | Optional | Implemented and locally verified |
 
-Optional Steps 7–8 were skipped. Step 9 is implemented and locally verified against its confirmed spec and tickets; GitHub-hosted workflow execution was not observed.
+Steps 7 and 8 are implemented and locally verified against their confirmed specs and tickets. Step 9 is implemented and locally verified against its confirmed spec and tickets; GitHub-hosted workflow execution was not observed.
 
 ## Repository structure and package management
 
