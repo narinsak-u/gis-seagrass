@@ -1,4 +1,5 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { dashboardQueryKeys } from "@/src/features/dashboard/hooks/dashboard-query";
 import { fetchSiteDetail } from "../api";
 
 export const siteQueryKeys = {
@@ -9,6 +10,7 @@ export async function invalidateSiteQueries(client: QueryClient, code: string) {
   await Promise.all([
     client.invalidateQueries({ queryKey: siteQueryKeys.detail(code), exact: true }),
     client.invalidateQueries({ queryKey: ["sites", "viewport"] }),
+    client.invalidateQueries({ queryKey: dashboardQueryKeys.all }),
   ]);
 }
 
