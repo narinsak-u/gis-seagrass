@@ -18,6 +18,8 @@ export interface SeagrassMapProps {
   onSelectSite?: (feature: SiteFeature) => void;
   onMapReady?: (map: maplibregl.Map) => void;
   onBasemapError?: (message: string) => void;
+  basemapStyle?: "liberty" | "bright";
+  onBasemapStyleChange?: (style: "liberty" | "bright") => void;
   siteSelectionEnabled?: boolean;
   /** Enables temporary map point placement for Survey creation. */
   surveyPointPlacementEnabled?: boolean;

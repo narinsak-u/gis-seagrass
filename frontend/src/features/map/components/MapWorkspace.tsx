@@ -83,9 +83,10 @@ export function MapWorkspace({
   siteSelectionEnabled = true,
 }: MapWorkspaceProps) {
   const [layerVisibility, setLayerVisibility] = useState({ sites: true, provinces: true, surveys: true });
+  const [basemapStyle, setBasemapStyle] = useState<"liberty" | "bright">("liberty");
+  const [resetViewSignal, setResetViewSignal] = useState(0);
   const [settledBounds, setSettledBounds] = useState<BboxBounds | null>(null);
   const [basemapNotice, setBasemapNotice] = useState<string | null>(null);
-  const [resetViewSignal, setResetViewSignal] = useState(0);
   const [viewportPending, setViewportPending] = useState(false);
   const queryClient = useQueryClient();
 
@@ -225,31 +226,60 @@ export function MapWorkspace({
               {siteCreationAction}
             </div>
           )}
-          <fieldset className="absolute right-3 top-14 z-20 rounded-lg border border-[#CFDDE0] bg-white/95 p-2 text-xs shadow">
-            <legend className="sr-only">Map layers</legend>
-            {(["sites", "provinces", "surveys"] as const).map((layer) => (
-              <label key={layer} className="flex min-h-8 items-center gap-2 px-1">
-                <input
-                  type="checkbox"
-                  checked={layerVisibility[layer]}
+          <div className="absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-2">
+            <fieldset className="rounded-lg border border-[#CFDDE0] bg-white/95 p-2 text-xs shadow">
+              <legend className="sr-only">Basemap</legend>
+              <label className="flex min-h-8 items-center gap-2 px-1 font-medium">
+                Style
+                <select
+                  aria-label="Basemap"
+                  value={basemapStyle}
                   onChange={(event) => {
-                    const checked = event.currentTarget.checked;
-                    setLayerVisibility((current) => ({ ...current, [layer]: checked }));
+                    setBasemapNotice(null);
+                    setBasemapStyle(event.currentTarget.value as "liberty" | "bright");
                   }}
-                />
-                {layer === "surveys" ? "Surveys" : layer[0].toUpperCase() + layer.slice(1)}
+                  className="min-h-8 min-w-0 rounded border border-[#CFDDE0] bg-white px-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
+                >
+                  <option value="liberty">OpenFreeMap Liberty</option>
+                  <option value="bright">OpenFreeMap Bright</option>
+                </select>
               </label>
-            ))}
-            <p className="max-w-48 px-1 pt-1 text-[10px] text-[#52666B]">
-              Sign in and select a Site to view protected Survey points.
-            </p>
-          </fieldset>
+              <p className="max-w-64 px-1 pt-1 text-[10px] leading-4 text-[#52666B]">
+                <a href="https://openfreemap.org/" target="_blank" rel="noreferrer" className="underline">OpenFreeMap</a>
+                {" · "}
+                <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">© OpenStreetMap contributors (ODbL)</a>
+                {" · "}
+                <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer" className="underline">© OpenMapTiles (CC BY 4.0)</a>
+              </p>
+            </fieldset>
+            <fieldset className="rounded-lg border border-[#CFDDE0] bg-white/95 p-2 text-xs shadow">
+              <legend className="sr-only">Map layers</legend>
+              {(["sites", "provinces", "surveys"] as const).map((layer) => (
+                <label key={layer} className="flex min-h-8 items-center gap-2 px-1">
+                  <input
+                    type="checkbox"
+                    checked={layerVisibility[layer]}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setLayerVisibility((current) => ({ ...current, [layer]: checked }));
+                    }}
+                  />
+                  {layer === "surveys" ? "Surveys" : layer[0].toUpperCase() + layer.slice(1)}
+                </label>
+              ))}
+              <p className="max-w-48 px-1 pt-1 text-[10px] text-[#52666B]">
+                Sign in and select a Site to view protected Survey points.
+              </p>
+            </fieldset>
+          </div>
           <SeagrassMap
             sites={displayedSites}
             provinces={provincesState.data}
             surveyPoints={surveyPoints}
             selectedSiteCode={selectedSiteCode}
             layerVisibility={layerVisibility}
+            basemapStyle={basemapStyle}
+            onBasemapStyleChange={setBasemapStyle}
             siteSelectionEnabled={siteSelectionEnabled}
             surveyPointPlacementEnabled={surveyPointPlacementEnabled}
             onSurveyPointPlace={onSurveyPointPlace}

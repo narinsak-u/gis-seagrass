@@ -23,12 +23,6 @@ const surveyLocation = {
 };
 
 async function openWorkspace(page: Page) {
-  await page.route("https://tiles.openfreemap.org/styles/liberty", (route) =>
-    route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({ version: 8, sources: {}, layers: [] }),
-    }),
-  );
   const sitesResponse = page.waitForResponse((response) =>
     new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
   );
@@ -469,6 +463,18 @@ test("E2E-06 admin Survey API write is visible in Site history UI", async ({ pag
 test("map layer checkboxes work by keyboard on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await openWorkspace(page);
+  const basemap = page.getByRole("combobox", { name: "Basemap" });
+  const basemapBounds = await basemap.boundingBox();
+  expect(basemapBounds).not.toBeNull();
+  expect(basemapBounds!.x + basemapBounds!.width).toBeLessThanOrEqual(375);
+  const brightStyle = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/styles/bright"),
+  );
+  await basemap.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(basemap).toHaveValue("bright");
+  await brightStyle;
 
   const layers = page.getByRole("group", { name: "Map layers" });
   const sites = layers.getByRole("checkbox", { name: "Sites" });
@@ -483,6 +489,56 @@ test("map layer checkboxes work by keyboard on mobile", async ({ page }) => {
   await sites.focus();
   await page.keyboard.press("Space");
   await expect(sites).not.toBeChecked();
+});
+
+test("basemap selector switches real OpenFreeMap styles and restores map overlays", async ({ page }) => {
+  const libertyStyle = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/styles/liberty"),
+  );
+  const { collection } = await openWorkspace(page);
+  await libertyStyle;
+  const basemap = page.getByRole("group", { name: "Basemap" });
+  const selector = basemap.getByRole("combobox", { name: "Basemap" });
+  await expect(selector).toHaveValue("liberty");
+  await expect(basemap.getByRole("link", { name: "OpenFreeMap" })).toBeVisible();
+  await expect(basemap.getByRole("link", { name: "© OpenStreetMap contributors (ODbL)" })).toBeVisible();
+  const feature = collection.features[0];
+  await clickSitePolygon(page, feature);
+  await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
+
+  const provinces = page.getByRole("group", { name: "Map layers" }).getByRole("checkbox", { name: "Provinces" });
+  await provinces.uncheck();
+  const brightStyle = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/styles/bright"),
+  );
+  await selector.selectOption("bright");
+  await brightStyle;
+  await expect(provinces).not.toBeChecked();
+  await clickSitePolygon(page, feature);
+  await expect(page.getByRole("region", { name: "Site detail" })).toHaveCount(1);
+
+  const libertyAgain = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/styles/liberty"),
+  );
+  await selector.selectOption("liberty");
+  await libertyAgain;
+  await expect(provinces).not.toBeChecked();
+  await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
+});
+
+test("failed basemap switch returns to last working style", async ({ page }) => {
+  await page.route("https://tiles.openfreemap.org/styles/bright", (route) => route.abort());
+  await openWorkspace(page);
+  const selector = page.getByRole("combobox", { name: "Basemap" });
+  await expect(selector).toHaveValue("liberty");
+  const libertyFallback = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/styles/liberty"),
+  );
+  await selector.selectOption("bright");
+  await libertyFallback;
+  await expect(page.getByRole("status").filter({ hasText: "Returned to the last working style" })).toBeVisible();
+  await expect(selector).toHaveValue("liberty");
+  await expect(page.locator("canvas")).toBeVisible();
 });
 
 test("E2E-07 editor role is visible and admin-only Survey API write returns 403", async ({ page, request }) => {
