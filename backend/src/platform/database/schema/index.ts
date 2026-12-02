@@ -11,6 +11,12 @@ const timestamps = () => ({
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
+export const referenceFeatures = pgTable('reference_features', {
+  sourceRow: integer('source_row').primaryKey(),
+  sourceFile: text('source_file').notNull(),
+  density: text('density').notNull(),
+  geom: multipolygon('geom').notNull(),
+}, (table) => [index('idx_reference_features_geom').using('gist', table.geom)]);
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey(),
