@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { shouldFetchSurveyViewport } from "../viewport-api";
+import { describe, expect, it, vi } from "vitest";
+import { apiRequest } from "@/src/lib/api";
+import { fetchSurveyViewport, shouldFetchSurveyViewport } from "../viewport-api";
 
+vi.mock("@/src/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/src/lib/api")>()),
+  apiRequest: vi.fn(),
+}));
 describe("Survey viewport eligibility", () => {
   const eligible = (overrides: Partial<Parameters<typeof shouldFetchSurveyViewport>[0]> = {}) =>
     shouldFetchSurveyViewport({
@@ -17,5 +22,12 @@ describe("Survey viewport eligibility", () => {
     expect(eligible({ role: null })).toBe(false);
     expect(eligible({ enabled: false })).toBe(false);
     expect(eligible({ selectedSiteCode: "TRG-001" })).toBe(false);
+  });
+});
+describe("Survey viewport response", () => {
+  it("rejects malformed successful GeoJSON with INVALID_API_RESPONSE", async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce({ type: "FeatureCollection", features: [{}] });
+    await expect(fetchSurveyViewport({ bbox: "1,2,3,4", token: "token" }))
+      .rejects.toMatchObject({ code: "INVALID_API_RESPONSE" });
   });
 });

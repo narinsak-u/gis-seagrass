@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import { buildSiteStatusStrokeExpression } from "@/src/features/sites/status";
-import { ensureSeagrassMapLayers } from "../map-layers";
+import { applyLayerVisibility, ensureSeagrassMapLayers } from "../map-layers";
 import type { ProvinceFeatureCollection } from "@/src/features/provinces/types";
 import type {
   BboxBounds,
@@ -179,10 +179,12 @@ export function useSeagrassMap({
 
     const handleStyleLoad = () => {
       ensureMapLayers();
-      if (switchingStyleRef.current) {
-        lastWorkingStyleRef.current = requestedStyleRef.current;
-        switchingStyleRef.current = false;
-      }
+    };
+
+    const handleStyleIdle = () => {
+      if (!switchingStyleRef.current) return;
+      lastWorkingStyleRef.current = requestedStyleRef.current;
+      switchingStyleRef.current = false;
     };
 
     const handleLoad = () => {
@@ -276,6 +278,7 @@ export function useSeagrassMap({
 
     map.on("load", handleLoad);
     map.on("style.load", handleStyleLoad);
+    map.on("idle", handleStyleIdle);
     map.on("moveend", handleMoveEnd);
     map.on("click", SURVEY_POINT_LAYER_ID, handleSurveyPointClick);
     map.on("mouseenter", SURVEY_POINT_LAYER_ID, handleSurveyMouseEnter);
@@ -291,6 +294,7 @@ export function useSeagrassMap({
       surveyPopupRef.current = null;
       map.off("load", handleLoad);
       map.off("style.load", handleStyleLoad);
+      map.off("idle", handleStyleIdle);
       map.off("moveend", handleMoveEnd);
       map.off("click", SURVEY_POINT_LAYER_ID, handleSurveyPointClick);
       map.off("mouseenter", SURVEY_POINT_LAYER_ID, handleSurveyMouseEnter);
@@ -417,13 +421,7 @@ export function useSeagrassMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !layersReadyRef.current) return;
-    for (const [enabled, ids] of [
-      [layerVisibility.sites, [SITE_FILL_LAYER_ID, SITE_OUTLINE_LAYER_ID]],
-      [layerVisibility.provinces, [PROVINCE_FILL_LAYER_ID, PROVINCE_CASING_LAYER_ID, PROVINCE_LINE_LAYER_ID]],
-      [layerVisibility.surveys, [SURVEY_POINT_HALO_LAYER_ID, SURVEY_POINT_LAYER_ID]],
-    ] as const) {
-      for (const id of ids) map.setLayoutProperty(id, "visibility", enabled ? "visible" : "none");
-    }
+    applyLayerVisibility(map, layerVisibility);
   }, [layerVisibility]);
 
   return containerRef;

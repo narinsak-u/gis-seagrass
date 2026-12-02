@@ -1,13 +1,13 @@
-import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Inject, Query } from '@nestjs/common';
 import { ApiExtraModels, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
-import { ApiErrorEnvelope } from '../platform/http';
-import { requireValidBbox } from '../sites';
-import { ReferenceGeoJsonRepository } from './reference-geojson.repository';
+import { ApiErrorEnvelope } from '../../platform/http';
+import { requireValidBbox } from '../../sites';
+import { REFERENCE_GEOJSON_REPOSITORY, type ReferenceGeoJsonRepository } from '../application/reference-geojson.repository';
 
 @ApiExtraModels(ApiErrorEnvelope)
 @Controller('reference.geojson')
 export class ReferenceGeoJsonController {
-  constructor(private readonly repository: ReferenceGeoJsonRepository) {}
+  constructor(@Inject(REFERENCE_GEOJSON_REPOSITORY) private readonly repository: ReferenceGeoJsonRepository) {}
 
   @Get()
   @ApiOperation({ description: 'Returns WGS84 reference polygons intersecting bbox. Zoom 0–13 receives topology-preserving metric simplification; zoom 14–24 receives stored full-detail geometry.' })

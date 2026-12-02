@@ -1,17 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { asc, sql } from 'drizzle-orm';
-import { DRIZZLE_DATABASE, referenceFeatures, type DatabaseProvider } from '../platform/database';
-import type { BboxTuple } from '../sites';
-
-export interface ReferenceGeoJsonRow {
-  sourceRow: number;
-  sourceFile: string;
-  density: string;
-  geometry: { type: 'MultiPolygon'; coordinates: number[][][][] };
-}
+import { DRIZZLE_DATABASE, referenceFeatures, type DatabaseProvider } from '../../platform/database';
+import type { BboxTuple } from '../../sites';
+import type { ReferenceGeoJsonRepository, ReferenceGeoJsonRow } from '../application/reference-geojson.repository';
 
 @Injectable()
-export class ReferenceGeoJsonRepository {
+export class DrizzleReferenceGeoJsonRepository implements ReferenceGeoJsonRepository {
   constructor(@Inject(DRIZZLE_DATABASE) private readonly db: DatabaseProvider['db']) {}
 
   async withinBbox(bbox: BboxTuple, zoom: number): Promise<ReferenceGeoJsonRow[]> {

@@ -127,21 +127,50 @@ export async function runReferenceImport(provider?: DatabaseProvider): Promise<R
         values.push(sourceRow, density, wkb.toString('hex'));
         return `($${param + 1}::integer, $${param + 2}::text, ST_Transform(ST_SetSRID(ST_GeomFromWKB(decode($${param + 3}, 'hex')), 32647), 4326))`;
       });
-      const result = await database.pool.query<{ source_row: number; reason: string | null }>(
-        `WITH converted(source_row, density, geom) AS (VALUES ${tuples.join(',')}), valid AS (
-           SELECT source_row, density, ST_Multi(geom) AS geom FROM converted WHERE ST_IsValid(geom)
-         ), inserted AS (
-           INSERT INTO reference_features (source_row, source_file, density, geom)
-           SELECT source_row, $${values.length + 1}, density, geom FROM valid
-           ON CONFLICT (source_row) DO NOTHING RETURNING source_row
-         ) SELECT source_row, NULL::text AS reason FROM inserted
-         UNION ALL SELECT source_row, ST_IsValidReason(geom) FROM converted WHERE NOT ST_IsValid(geom)`,
-        [...values, basename(inputDir)],
-      );
-      const insertedCount = result.rows.filter((row) => row.reason === null).length;
-      inserted += insertedCount;
-      for (const row of result.rows) if (row.reason !== null) rejected.push([row.source_row, row.reason]);
-      skipped_existing += batch.length - insertedCount - result.rows.filter((row) => row.reason !== null).length;
+      try {
+        const result = await database.pool.query<{ source_row: number; reason: string | null }>(
+          `WITH converted(source_row, density, geom) AS (VALUES ${tuples.join(',')}), valid AS (
+             SELECT source_row, density, ST_Multi(geom) AS geom FROM converted WHERE ST_IsValid(geom)
+           ), inserted AS (
+             INSERT INTO reference_features (source_row, source_file, density, geom)
+             SELECT source_row, $${values.length + 1}, density, geom FROM valid
+             ON CONFLICT (source_row) DO NOTHING RETURNING source_row
+           ) SELECT source_row, NULL::text AS reason FROM inserted
+           UNION ALL SELECT source_row, ST_IsValidReason(geom) FROM converted WHERE NOT ST_IsValid(geom)`,
+          [...values, basename(inputDir)],
+        );
+        const insertedCount = result.rows.filter((row) => row.reason === null).length;
+        inserted += insertedCount;
+        for (const row of result.rows) if (row.reason !== null) rejected.push([row.source_row, row.reason]);
+        skipped_existing += batch.length - insertedCount - result.rows.filter((row) => row.reason !== null).length;
+      } catch {
+        for (const record of batch) {
+          try {
+            const result = await database.pool.query<{ inserted: boolean }>(
+              `WITH converted AS (
+                 SELECT ST_Transform(ST_SetSRID(ST_GeomFromWKB(decode($3, 'hex')), 32647), 4326) AS geom
+               ), inserted AS (
+                 INSERT INTO reference_features (source_row, source_file, density, geom)
+                 SELECT $1, $4, $2, ST_Multi(geom) FROM converted WHERE ST_IsValid(geom)
+                 ON CONFLICT (source_row) DO NOTHING RETURNING true AS inserted
+               ) SELECT inserted FROM inserted
+                 UNION ALL SELECT false FROM converted WHERE NOT ST_IsValid(geom)`,
+              [record.sourceRow, record.density, record.wkb.toString('hex'), basename(inputDir)],
+            );
+            if (!result.rows.length) skipped_existing++;
+            else if (result.rows[0].inserted) inserted++;
+            else {
+              const invalid = await database.pool.query<{ reason: string }>(
+                `SELECT ST_IsValidReason(ST_Transform(ST_SetSRID(ST_GeomFromWKB(decode($1, 'hex')), 32647), 4326)) AS reason`,
+                [record.wkb.toString('hex')],
+              );
+              rejected.push([record.sourceRow, invalid.rows[0].reason]);
+            }
+          } catch (error) {
+            rejected.push([record.sourceRow, error instanceof Error ? error.message : String(error)]);
+          }
+        }
+      }
     }
     await writeReport(reportPath, rejected);
     const summary = { inserted, skipped_existing, rejected: rejected.length };

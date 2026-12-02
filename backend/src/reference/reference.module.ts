@@ -1,6 +1,7 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import { ReferenceGeoJsonController } from './reference-geojson.controller';
-import { ReferenceGeoJsonRepository } from './reference-geojson.repository';
+import { REFERENCE_GEOJSON_REPOSITORY } from './application/reference-geojson.repository';
+import { DrizzleReferenceGeoJsonRepository } from './infrastructure/drizzle-reference-geojson.repository';
+import { ReferenceGeoJsonController } from './presentation/reference-geojson.controller';
 
 @Module({})
 export class ReferenceModule {
@@ -9,7 +10,7 @@ export class ReferenceModule {
       module: ReferenceModule,
       imports: [databaseModule],
       controllers: [ReferenceGeoJsonController],
-      providers: [ReferenceGeoJsonRepository],
+      providers: [{ provide: REFERENCE_GEOJSON_REPOSITORY, useClass: DrizzleReferenceGeoJsonRepository }],
     };
   }
 }

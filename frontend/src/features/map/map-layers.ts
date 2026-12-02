@@ -181,13 +181,18 @@ export function ensureSeagrassMapLayers(
     });
   }
 
+  applyLayerVisibility(map, visibility);
+}
+
+export function applyLayerVisibility(
+  map: maplibregl.Map,
+  visibility: { sites: boolean; provinces: boolean; surveys: boolean },
+): void {
   for (const [enabled, ids] of [
     [visibility.sites, [SITE_FILL_LAYER_ID, SITE_OUTLINE_LAYER_ID]],
     [visibility.provinces, [PROVINCE_FILL_LAYER_ID, PROVINCE_CASING_LAYER_ID, PROVINCE_LINE_LAYER_ID]],
     [visibility.surveys, [SURVEY_POINT_HALO_LAYER_ID, SURVEY_POINT_LAYER_ID]],
   ] as const) {
-    for (const id of ids) {
-      map.setLayoutProperty(id, "visibility", enabled ? "visible" : "none");
-    }
+    for (const id of ids) map.setLayoutProperty(id, "visibility", enabled ? "visible" : "none");
   }
 }

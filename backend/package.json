@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "migrate": "node dist/platform/database/migrate.js",
     "benchmark:reference": "npm run build && node dist/reference/benchmark.js",
     "import": "node dist/import/run.js",
     "import:reference": "node dist/reference/run.js",
