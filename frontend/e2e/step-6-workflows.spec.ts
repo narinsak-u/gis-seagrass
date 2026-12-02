@@ -547,21 +547,21 @@ test("failed basemap switch returns to last working style", async ({ page }) => 
   await expect(page.locator("canvas")).toBeVisible();
 });
 test("Bright resource failure before idle returns to Liberty and retains map controls", async ({ page }) => {
-  await openWorkspace(page);
-  let brightLoaded = false;
+  const { collection } = await openWorkspace(page);
   let failedResources = 0;
-  page.on("response", (response) => {
-    if (new URL(response.url()).pathname.endsWith("/styles/bright")) brightLoaded = true;
+  await page.route("https://tiles.openfreemap.org/styles/bright", async (route) => {
+    const response = await route.fetch();
+    const style = await response.json();
+    style.sources.openmaptiles.url += "?e2e-failure=1";
+    await route.fulfill({ response, json: style });
   });
-  await page.route("https://tiles.openfreemap.org/**", async (route) => {
-    const url = new URL(route.request().url());
-    if (brightLoaded && !url.pathname.startsWith("/styles/") && failedResources === 0) {
+  await page.route(
+    (url) => url.href.includes("/backup_planet?e2e-failure=1"),
+    async (route) => {
       failedResources++;
       await route.abort();
-      return;
-    }
-    await route.continue();
-  });
+    },
+  );
   const selector = page.getByRole("combobox", { name: "Basemap" });
   const libertyFallback = page.waitForResponse((response) =>
     new URL(response.url()).pathname.endsWith("/styles/liberty"),
@@ -573,6 +573,8 @@ test("Bright resource failure before idle returns to Liberty and retains map con
   await expect(page.getByRole("status").filter({ hasText: "Returned to the last working style" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Map layers" }).getByRole("checkbox", { name: "Sites" })).toBeVisible();
   await expect(page.locator("canvas")).toBeVisible();
+  await clickSitePolygon(page, collection.features[0]);
+  await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
 });
 
 
