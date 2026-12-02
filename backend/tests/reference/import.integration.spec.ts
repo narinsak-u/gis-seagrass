@@ -87,3 +87,54 @@ integration('reports a malformed source polygon with its source row', async () =
     await rm(directory, { recursive: true, force: true });
   }
 });
+integration('bisects database transform failures and keeps valid neighboring rows importable', async () => {
+  const sourceDir = `${process.cwd()}/seed-data/seagrass_large_utm`;
+  const directory = await mkdtemp(join(tmpdir(), 'reference-import-batch-'));
+  const reportPath = join(directory, 'report.csv');
+  await pool!.query('TRUNCATE reference_features');
+  try {
+    const shp = await readFile(join(sourceDir, 'seagrass_large_utm.shp'));
+    const shx = await readFile(join(sourceDir, 'seagrass_large_utm.shx'));
+    const dbf = await readFile(join(sourceDir, 'seagrass_large_utm.dbf'));
+    const recordOffsets = [0, 1, 2].map((index) => ({
+      offset: shx.readUInt32BE(100 + index * 8) * 2,
+      length: shx.readUInt32BE(104 + index * 8) * 2,
+    }));
+    const shpEnd = recordOffsets[2].offset + 8 + recordOffsets[2].length;
+    const fixtureShp = Buffer.from(shp.subarray(0, shpEnd));
+    const badShapeOffset = recordOffsets[1].offset + 8;
+    const ringCount = fixtureShp.readUInt32LE(badShapeOffset + 36);
+    const pointCount = fixtureShp.readUInt32LE(badShapeOffset + 40);
+    const coordinatesOffset = badShapeOffset + 44 + ringCount * 4;
+    for (let point = 0; point < pointCount; point++) {
+      fixtureShp.writeDoubleLE(1e300, coordinatesOffset + point * 16);
+    }
+    fixtureShp.writeUInt32BE(fixtureShp.length / 2, 24);
+    const fixtureShx = Buffer.from(shx.subarray(0, 100 + recordOffsets.length * 8));
+    fixtureShx.writeUInt32BE(fixtureShx.length / 2, 24);
+    const headerLength = dbf.readUInt16LE(8);
+    const recordLength = dbf.readUInt16LE(10);
+    const fixtureDbf = Buffer.from(dbf.subarray(0, headerLength + recordLength * recordOffsets.length));
+    fixtureDbf.writeUInt32LE(recordOffsets.length, 4);
+    await Promise.all([
+      writeFile(join(directory, 'seagrass_large_utm.shp'), fixtureShp),
+      writeFile(join(directory, 'seagrass_large_utm.shx'), fixtureShx),
+      writeFile(join(directory, 'seagrass_large_utm.dbf'), fixtureDbf),
+    ]);
+    process.env.REFERENCE_DATA_DIR = directory;
+    process.env.REFERENCE_IMPORT_REPORT_PATH = reportPath;
+    expect(await runReferenceImport()).toStrictEqual({ inserted: 2, skipped_existing: 0, rejected: 1 });
+    expect(await readFile(reportPath, 'utf8')).toMatch(/^2,.+$/m);
+    const neighbors = await pool!.query<{ source_row: number }>(
+      'SELECT source_row FROM reference_features ORDER BY source_row',
+    );
+    expect(neighbors.rows.map((row) => row.source_row)).toStrictEqual([1, 3]);
+    expect(await runReferenceImport()).toStrictEqual({ inserted: 0, skipped_existing: 2, rejected: 1 });
+    expect((await pool!.query('SELECT source_row FROM reference_features ORDER BY source_row')).rows).toStrictEqual(neighbors.rows);
+  } finally {
+    delete process.env.REFERENCE_DATA_DIR;
+    delete process.env.REFERENCE_IMPORT_REPORT_PATH;
+    await pool!.query('TRUNCATE reference_features');
+    await rm(directory, { recursive: true, force: true });
+  }
+});

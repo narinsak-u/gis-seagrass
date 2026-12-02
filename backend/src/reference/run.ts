@@ -119,8 +119,7 @@ export async function runReferenceImport(provider?: DatabaseProvider): Promise<R
         rejected.push([row + 1, error instanceof Error ? error.message : String(error)]);
       }
     }
-    for (let start = 0; start < records.length; start += 200) {
-      const batch = records.slice(start, start + 200);
+    const importBatch = async (batch: ReferenceRecord[]): Promise<void> => {
       const values: unknown[] = [];
       const tuples = batch.map(({ sourceRow, density, wkb }, index) => {
         const param = index * 3;
@@ -143,34 +142,25 @@ export async function runReferenceImport(provider?: DatabaseProvider): Promise<R
         inserted += insertedCount;
         for (const row of result.rows) if (row.reason !== null) rejected.push([row.source_row, row.reason]);
         skipped_existing += batch.length - insertedCount - result.rows.filter((row) => row.reason !== null).length;
-      } catch {
-        for (const record of batch) {
-          try {
-            const result = await database.pool.query<{ inserted: boolean }>(
-              `WITH converted AS (
-                 SELECT ST_Transform(ST_SetSRID(ST_GeomFromWKB(decode($3, 'hex')), 32647), 4326) AS geom
-               ), inserted AS (
-                 INSERT INTO reference_features (source_row, source_file, density, geom)
-                 SELECT $1, $4, $2, ST_Multi(geom) FROM converted WHERE ST_IsValid(geom)
-                 ON CONFLICT (source_row) DO NOTHING RETURNING true AS inserted
-               ) SELECT inserted FROM inserted
-                 UNION ALL SELECT false FROM converted WHERE NOT ST_IsValid(geom)`,
-              [record.sourceRow, record.density, record.wkb.toString('hex'), basename(inputDir)],
-            );
-            if (!result.rows.length) skipped_existing++;
-            else if (result.rows[0].inserted) inserted++;
-            else {
-              const invalid = await database.pool.query<{ reason: string }>(
-                `SELECT ST_IsValidReason(ST_Transform(ST_SetSRID(ST_GeomFromWKB(decode($1, 'hex')), 32647), 4326)) AS reason`,
-                [record.wkb.toString('hex')],
-              );
-              rejected.push([record.sourceRow, invalid.rows[0].reason]);
-            }
-          } catch (error) {
-            rejected.push([record.sourceRow, error instanceof Error ? error.message : String(error)]);
-          }
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+          ? error.code
+          : undefined;
+        const message = error instanceof Error ? error.message : String(error);
+        const rowError = code?.startsWith('22') || code?.startsWith('23') ||
+          (code === 'XX000' && /transform/i.test(message));
+        if (!rowError) throw error;
+        if (batch.length > 1) {
+          const middle = Math.floor(batch.length / 2);
+          await importBatch(batch.slice(0, middle));
+          await importBatch(batch.slice(middle));
+          return;
         }
+        rejected.push([batch[0].sourceRow, message]);
       }
+    };
+    for (let start = 0; start < records.length; start += 200) {
+      await importBatch(records.slice(start, start + 200));
     }
     await writeReport(reportPath, rejected);
     const summary = { inserted, skipped_existing, rejected: rejected.length };
