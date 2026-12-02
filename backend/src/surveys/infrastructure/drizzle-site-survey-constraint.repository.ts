@@ -25,7 +25,7 @@ export class DrizzleSiteSurveyConstraintRepository implements SiteSurveyConstrai
       .where(
         and(
           eq(surveys.siteId, BigInt(siteId)),
-          sql`NOT ST_DWithin(${surveys.geom}::geography, ST_SetSRID(ST_GeomFromGeoJSON(${geometry}), 4326)::geography, 50)`,
+          sql`ST_Distance(${surveys.geom}::geography, ST_SetSRID(ST_GeomFromGeoJSON(${geometry}), 4326)::geography) > 50`,
         ),
       )
       .limit(1);

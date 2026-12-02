@@ -64,6 +64,7 @@ export class SiteSurveyCoordinator {
 
   update(code: string, patch: SitePatch, actorId: string) {
     return this.transaction(async (tx) => {
+      if (patch.geometry) await this.sites.lockGeometryWrites(tx);
       const current = await this.sites.lock(tx, code);
       if (!current) throw new ApplicationError('SITE_NOT_FOUND', 'Site not found');
       if (current.version !== patch.version) {
@@ -77,6 +78,7 @@ export class SiteSurveyCoordinator {
       if (patch.geometry) {
         const source = JSON.stringify(patch.geometry);
         const derived = await this.sites.deriveSpatial(tx, source);
+        await this.sites.assertNoOverlap(tx, current.id, source);
         if (await this.surveyConstraints.hasSurveysOutside(tx, current.id, source)) {
           throw new ApplicationError('SURVEYS_OUTSIDE', 'Geometry would strand linked Surveys');
         }

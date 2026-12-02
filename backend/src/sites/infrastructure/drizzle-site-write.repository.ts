@@ -130,6 +130,10 @@ export class DrizzleSiteWriteRepository implements SiteWriteRepository {
     return row?.within ?? false;
   }
 
+  assertNoOverlap(context: SiteWriteTransaction, siteId: string, source: string): Promise<void> {
+    return assertNoActiveOverlap(asDrizzleTransaction(context), source, siteId);
+  }
+
   async update(context: SiteWriteTransaction, site: LockedSite, patch: SitePatch, actorId: string, spatial?: SiteSpatial): Promise<SiteFeature> {
     const tx = asDrizzleTransaction(context);
     const [row] = await tx
@@ -199,7 +203,7 @@ function siteGeometryJson() {
 function siteMultiPolygon(source: string) {
   return sql`ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(${source}), 4326))`;
 }
-async function assertNoActiveOverlap(tx: DrizzleTransaction, source: string): Promise<void> {
+async function assertNoActiveOverlap(tx: DrizzleTransaction, source: string, excludedSiteId?: string): Promise<void> {
   const result = await tx.execute<{ overlaps: boolean }>(sql`
     WITH candidate AS MATERIALIZED (
       SELECT ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(${source}), 4326)) AS geom
@@ -208,6 +212,7 @@ async function assertNoActiveOverlap(tx: DrizzleTransaction, source: string): Pr
       SELECT 1
         FROM sites s CROSS JOIN candidate c
        WHERE s.deleted_at IS NULL
+         AND (${excludedSiteId ? sql`s.id <> ${BigInt(excludedSiteId)}` : sql`TRUE`})
          AND s.geom && c.geom
          AND ST_Intersects(s.geom, c.geom)
          AND ST_Area(ST_Intersection(s.geom, c.geom)::geography) > 1
@@ -220,7 +225,7 @@ async function assertNoActiveOverlap(tx: DrizzleTransaction, source: string): Pr
 
 
 function withinSiteDistance(lon: number, lat: number) {
-  return sql<boolean>`ST_DWithin(ST_SetSRID(ST_MakePoint(${lon}, ${lat}), 4326)::geography, ${sites.geom}::geography, 50)`;
+  return sql<boolean>`ST_Distance(ST_SetSRID(ST_MakePoint(${lon}, ${lat}), 4326)::geography, ${sites.geom}::geography) <= 50`;
 }
 
 function feature(code: string, name: string, provinceCode: string, areaRai: string, version: number, geometry: SiteFeature['geometry']): SiteFeature {
