@@ -348,6 +348,32 @@ integration('PATCH /sites recomputes geometry and rejects invalid coverage or st
   expect(invalidGeometry.response.status).toBe(400);
   expect((invalidGeometry.body.error as Record<string, unknown>).code).toBe('INVALID_GEOMETRY');
 });
+integration('PATCH identifies every stranded Survey with lossless numeric IDs', async () => {
+  const code = `PATCH-MULTI-${postToken}`;
+  const created = await createSite(siteFeature(code, polygon(100.8, 10.7, 100.85, 10.75)));
+  expect(created.response.status).toBe(201);
+  const site = await pool!.query<{ id: string }>('SELECT id FROM sites WHERE code = $1', [code]);
+  const ids = ['9007199254740993', '9007199254740994'];
+  const refs = [`patch-multi-1-${siteToken}`, `patch-multi-2-${siteToken}`];
+  surveyRefs.push(...refs);
+  await pool!.query(
+    `INSERT INTO surveys (id,site_id,survey_ref,geom,surveyed_on,cover_percent) OVERRIDING SYSTEM VALUE
+     VALUES ($1,$2,$3,ST_SetSRID(ST_MakePoint(100.825,10.725),4326),CURRENT_DATE,40),
+            ($4,$2,$5,ST_SetSRID(ST_MakePoint(100.825,10.725),4326),CURRENT_DATE,40)`,
+    [ids[1], site.rows[0].id, refs[0], ids[0], refs[1]],
+  );
+  const before = await pool!.query<{ geom: unknown; version: number }>('SELECT ST_AsGeoJSON(geom)::jsonb AS geom, version FROM sites WHERE id = $1', [site.rows[0].id]);
+  const outside = await patchSite(code, { version: 1, geometry: polygon(100.8, 10.8, 100.9, 10.9) });
+  expect(outside.response.status).toBe(409);
+  expect((outside.body.error as Record<string, unknown>).code).toBe('SURVEYS_OUTSIDE');
+  const details = (outside.body.error as { details: Record<string, unknown> }).details;
+  expect(details.surveyIds).toStrictEqual(ids);
+  expect((details.surveyIds as string[]).every((id) => typeof id === 'string')).toBe(true);
+  expect(new Set(details.surveyIds as string[]).size).toBe(2);
+  const after = await pool!.query<{ geom: unknown; version: number }>('SELECT ST_AsGeoJSON(geom)::jsonb AS geom, version FROM sites WHERE id = $1', [site.rows[0].id]);
+  expect(after.rows[0]).toStrictEqual(before.rows[0]);
+});
+
 
 integration('PATCH accepts a linked Survey exactly 50 meters from the edited geometry', async () => {
   const code = `PATCH-50-${postToken}`;

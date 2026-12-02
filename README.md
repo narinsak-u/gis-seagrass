@@ -142,7 +142,7 @@ The response contains a Bearer access token. Login is limited to 20 attempts per
 
 Sites use soft deletion; their codes remain reserved, and Sites with Surveys cannot be deleted. Site creation and geometry updates require valid geometry with positive-area overlap with a Province. Updates require the current Site version; stale versions return `409 VERSION_CONFLICT`.
 
-Survey locations must be within 50 meters of their Site. Dates cannot be in the future in Thailand. Cover must be 0–100 with at most two decimal places. Species codes must exist. Site and Survey writes serialize where needed to preserve these rules.
+Survey locations must be within 50 meters of their Site. Dates cannot be in the future in Thailand. Cover must be 0–100 with at most two decimal places. Species codes must exist. Geometry PATCH acquires the geometry advisory lock before the Site row lock. Survey-only writes never acquire the geometry advisory lock; their lock order is Site row, then Survey row when updating or deleting an existing Survey. Create and importer writes lock the Site row before checking distance and inserting.
 
 Site status is calculated from the average Survey cover on its latest survey date: `very_good`, `good`, `fair`, `poor`, or `no_data`. Errors use `{ "error": { "code": "...", "message": "...", "details": {} } }`.
 

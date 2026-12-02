@@ -79,8 +79,9 @@ export class SiteSurveyCoordinator {
         const source = JSON.stringify(patch.geometry);
         const derived = await this.sites.deriveSpatial(tx, source);
         await this.sites.assertNoOverlap(tx, current.id, source);
-        if (await this.surveyConstraints.hasSurveysOutside(tx, current.id, source)) {
-          throw new ApplicationError('SURVEYS_OUTSIDE', 'Geometry would strand linked Surveys');
+        const surveyIds = await this.surveyConstraints.surveysOutside(tx, current.id, source);
+        if (surveyIds.length) {
+          throw new ApplicationError('SURVEYS_OUTSIDE', 'Geometry would strand linked Surveys', { surveyIds });
         }
         spatial = { ...derived, source };
       }
