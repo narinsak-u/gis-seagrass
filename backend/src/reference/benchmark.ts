@@ -12,12 +12,9 @@ async function main(): Promise<void> {
   const database = createDatabaseProvider();
   let app;
   try {
-    const [{ rows: [{ row_count: rowCount }] }, { rows: databaseInfo }] = await Promise.all([
-      database.pool.query<{ row_count: string }>('SELECT count(*)::text AS row_count FROM reference_features'),
-      database.pool.query<{ version: string; shared_buffers: string; database: string }>(
-        `SELECT version(), current_setting('shared_buffers') AS shared_buffers, current_database() AS database`,
-      ),
-    ]);
+    const { rows: databaseInfo } = await database.pool.query<{ version: string; shared_buffers: string; database: string }>(
+      `SELECT version(), current_setting('shared_buffers') AS shared_buffers, current_database() AS database`,
+    );
     app = await NestFactory.create(AppModule.register(database), { logger: false });
     await app.listen(0, '127.0.0.1');
     const address = app.getHttpServer().address();
@@ -40,6 +37,9 @@ async function main(): Promise<void> {
     const percentile = (p: number) => sorted[Math.ceil(p * sorted.length) - 1];
     const mean = sorted.reduce((sum, value) => sum + value, 0) / sorted.length;
     const variance = sorted.reduce((sum, value) => sum + (value - mean) ** 2, 0) / sorted.length;
+    const { rows: [{ row_count: rowCount }] } = await database.pool.query<{ row_count: string }>(
+      'SELECT count(*)::text AS row_count FROM reference_features',
+    );
     const plan = await database.pool.query<{ 'QUERY PLAN': string }>(
       `EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
        SELECT source_row, source_file, density,
@@ -80,9 +80,8 @@ async function main(): Promise<void> {
         freeMemoryBytes: freemem(),
         database: databaseInfo[0],
         cache: {
-          coldMeansFirstRequestAfterBenchmarkProcessStart: true,
-          operatingSystemAndPostgreSQLCachesAreNotCleared: true,
-          cacheState: 'Warm-up state not controlled; inspect PostgreSQL block counters and EXPLAIN BUFFERS.',
+          firstRequestAfterBenchmarkProcessStart: true,
+          cacheState: 'Benchmark does not clear caches; use a fresh database clone or PostgreSQL restart for a shared-buffer-cold first request. OS cache remains uncontrolled.',
           referenceTableBlocks: stats.rows[0],
         },
       },

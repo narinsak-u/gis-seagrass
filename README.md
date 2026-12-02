@@ -160,13 +160,15 @@ REFERENCE_DATA_DIR="$(pwd)/seed-data/seagrass_large_utm" npm run import:referenc
 npm run benchmark:reference
 ```
 
-Measured on 20,000 imported rows (0 rejected), request `http://127.0.0.1:34009/reference.geojson?bbox=98.2,8.45,98.8,9.1&zoom=10` (the benchmark chooses a new ephemeral port each run), 1,954 returned features; response body 480,744 bytes. One first request after starting the benchmark process and ten sequential warm HTTP requests:
+For a PostgreSQL shared-buffer-cold run, clone the populated disposable database from an admin connection (`CREATE DATABASE senior_reference_cold_b7 TEMPLATE senior_reference_benchmark;`), then run `PGDATABASE=senior_reference_cold_b7 npm run benchmark:reference` before querying the clone's reference table. Use a fresh clone name for another run. This does not clear the host OS page cache.
 
-| First request | Warm p50 | Warm p95 | Warm max | Warm variance |
+Measured on 20,000 imported rows (0 rejected), request `http://127.0.0.1:41811/reference.geojson?bbox=98.2,8.45,98.8,9.1&zoom=10` (the benchmark chooses a new ephemeral port each run), 1,954 returned features; response body 480,744 bytes. One first HTTP request against a fresh PostgreSQL database clone and ten sequential warm requests:
+
+| PostgreSQL buffer-cold first request | Warm p50 | Warm p95 | Warm max | Warm variance |
 |---:|---:|---:|---:|---:|
-| 143.965 ms | 76.135 ms | 118.429 ms | 118.429 ms | 167.229 ms² |
+| 158.237 ms | 71.413 ms | 78.535 ms | 78.535 ms | 5.945 ms² |
 
-Environment: Linux x64, AMD Ryzen 7 7730U (16 logical CPUs), 8.01 GB RAM, Node.js 26.14.0, PostgreSQL 16.4 with PostGIS and `shared_buffers=128MB`; disposable database `senior_reference_benchmark`. The first request is process-cold only: PostgreSQL shared buffers were warm, and OS cache state was not controlled. This measurement does not satisfy the required PostgreSQL-cold run; host OS cache was not cleared. Table counters: 124,554 heap hits/0 reads and 120,287 index hits/2 reads. `EXPLAIN (ANALYZE, BUFFERS)` used `Bitmap Index Scan on idx_reference_features_geom` (1,954 rows, 17 shared index hits), followed by a parallel bitmap heap scan (1,616 shared hits); SQL execution 60.054 ms. The benchmark prints the request, per-run payload size, timing distribution, environment/cache counters, and full query plan. Payload and all previously measured requests were below 500,000 bytes and 300 ms; cold-query latency remains unverified.
+Environment: Linux x64, AMD Ryzen 7 7730U (16 logical CPUs), 8.01 GB RAM, Node.js 26.14.0, PostgreSQL 16.4 with PostGIS and `shared_buffers=128MB`; fresh database clone `senior_reference_cold_b7`. The first request followed benchmark process startup with no prior reference-table query against the new clone; PostgreSQL relation buffers were cold, but OS page cache was not cleared. Across the HTTP requests and later `EXPLAIN`, table counters were 13,761 heap hits/45 reads and 188 index hits/0 reads. `EXPLAIN (ANALYZE, BUFFERS)` used `Bitmap Index Scan on idx_reference_features_geom` (1,954 rows, 17 shared index hits), followed by a parallel bitmap heap scan (1,616 shared hits); SQL execution 59.442 ms. The benchmark prints the request, per-run payload size, timing distribution, environment/cache counters, and full query plan. All measured HTTP requests were below 500,000 bytes and 300 ms; an OS-cache-cold result was not measured.
 
 ## Map
 
