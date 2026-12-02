@@ -546,6 +546,35 @@ test("failed basemap switch returns to last working style", async ({ page }) => 
   await expect(selector).toHaveValue("liberty");
   await expect(page.locator("canvas")).toBeVisible();
 });
+test("Bright resource failure before idle returns to Liberty and retains map controls", async ({ page }) => {
+  await openWorkspace(page);
+  let brightLoaded = false;
+  let failedResources = 0;
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname.endsWith("/styles/bright")) brightLoaded = true;
+  });
+  await page.route("https://tiles.openfreemap.org/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (brightLoaded && !url.pathname.startsWith("/styles/") && failedResources === 0) {
+      failedResources++;
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  const selector = page.getByRole("combobox", { name: "Basemap" });
+  const libertyFallback = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/styles/liberty"),
+  );
+  await selector.selectOption("bright");
+  await libertyFallback;
+  await expect.poll(() => failedResources).toBe(1);
+  await expect(selector).toHaveValue("liberty");
+  await expect(page.getByRole("status").filter({ hasText: "Returned to the last working style" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Map layers" }).getByRole("checkbox", { name: "Sites" })).toBeVisible();
+  await expect(page.locator("canvas")).toBeVisible();
+});
+
 
 test("E2E-07 editor role is visible and admin-only Survey API write returns 403", async ({ page, request }) => {
   const token = await apiToken(request, "editor");
