@@ -128,6 +128,7 @@ The response contains a Bearer access token. Login is limited to 20 attempts per
 | `GET /api/sites.geojson?bbox=minLon,minLat,maxLon,maxLat` | Public | Sites in a WGS84 map viewport |
 | `GET /api/sites/:code` | Public | Site geometry and latest Survey summary |
 | `GET /api/provinces.geojson?bbox=...` | Public | Provinces in a WGS84 map viewport |
+| `GET /api/reference.geojson?bbox=minLon,minLat,maxLon,maxLat&zoom=10` | Public | Reference polygons intersecting a WGS84 viewport |
 | `GET /api/sites/:code/surveys` | Viewer, Editor, Admin | Paginated Survey history |
 | `POST /api/sites`, `PATCH /api/sites/:code`, `DELETE /api/sites/:code` | Admin | Create, update, or retire a Site |
 | `POST /api/sites/:code/surveys`, `PATCH /api/surveys/:id`, `DELETE /api/surveys/:id` | Admin | Create, update, or delete a Survey |
@@ -144,6 +145,28 @@ Sites use soft deletion; their codes remain reserved, and Sites with Surveys can
 Survey locations must be within 50 meters of their Site. Dates cannot be in the future in Thailand. Cover must be 0–100 with at most two decimal places. Species codes must exist. Site and Survey writes serialize where needed to preserve these rules.
 
 Site status is calculated from the average Survey cover on its latest survey date: `very_good`, `good`, `fair`, `poor`, or `no_data`. Errors use `{ "error": { "code": "...", "message": "...", "details": {} } }`.
+
+### Reference GIS layer
+
+`npm run import:reference` in `backend/` imports the extracted SHP/SHX/DBF components in `seed-data/seagrass_large_utm` separately from Site seed data. The source has no PRJ file; the importer declares EPSG:32647, transforms into WGS84, keeps stable source-row identities and provenance, reports rejected records, and can rerun without duplicating features. `GET /api/reference.geojson` requires a WGS84 `bbox` and integer `zoom` from 0 to 24. Low zoom uses metric topology-preserving simplification and five-decimal GeoJSON coordinates; zoom 14 and above returns unsimplified full-detail geometry. The feature `id` is its source row; `properties` contain the source directory and density. Results are not truncated.
+
+For a disposable PostGIS database with `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, and `PGDATABASE` set:
+
+```sh
+cd backend
+npm run build
+node dist/platform/database/migrate.js
+REFERENCE_DATA_DIR="$(pwd)/seed-data/seagrass_large_utm" npm run import:reference
+npm run benchmark:reference
+```
+
+Measured on 20,000 imported rows (0 rejected), request `http://127.0.0.1:34009/reference.geojson?bbox=98.2,8.45,98.8,9.1&zoom=10` (the benchmark chooses a new ephemeral port each run), 1,954 returned features; response body 480,744 bytes. One first request after starting the benchmark process and ten sequential warm HTTP requests:
+
+| First request | Warm p50 | Warm p95 | Warm max | Warm variance |
+|---:|---:|---:|---:|---:|
+| 143.965 ms | 76.135 ms | 118.429 ms | 118.429 ms | 167.229 ms² |
+
+Environment: Linux x64, AMD Ryzen 7 7730U (16 logical CPUs), 8.01 GB RAM, Node.js 26.14.0, PostgreSQL 16.4 with PostGIS and `shared_buffers=128MB`; disposable database `senior_reference_benchmark`. The first request is not a cold operating-system or PostgreSQL-cache measurement; caches were not cleared. Table counters: 124,554 heap hits/0 reads and 120,287 index hits/2 reads. `EXPLAIN (ANALYZE, BUFFERS)` used `Bitmap Index Scan on idx_reference_features_geom` (1,954 rows, 17 shared index hits), followed by a parallel bitmap heap scan (1,616 shared hits); SQL execution 60.054 ms. The benchmark prints the request, per-run payload size, timing distribution, environment/cache counters, and full query plan. Payload and every measured HTTP request were below 500,000 bytes and 300 ms on this machine; other hardware, cache state, and bounds may differ.
 
 ## Map
 
