@@ -30,4 +30,19 @@ describe("Survey viewport response", () => {
     await expect(fetchSurveyViewport({ bbox: "1,2,3,4", token: "token" }))
       .rejects.toMatchObject({ code: "INVALID_API_RESPONSE" });
   });
+  it("accepts the minimal bounded API response without Survey audit data", async () => {
+    const feature = {
+      type: "Feature",
+      id: "7",
+      geometry: { type: "Point", coordinates: [100.15, 10.15] },
+      properties: { id: "7" },
+    };
+    vi.mocked(apiRequest).mockResolvedValueOnce({
+      type: "FeatureCollection",
+      features: [feature],
+      limit: 1000,
+    });
+    await expect(fetchSurveyViewport({ bbox: "100,10,101,11", token: "token" }))
+      .resolves.toStrictEqual({ type: "FeatureCollection", features: [feature] });
+  });
 });

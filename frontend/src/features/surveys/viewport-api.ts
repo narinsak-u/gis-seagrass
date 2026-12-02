@@ -17,13 +17,6 @@ const surveyViewportSchema = z.object({
     }),
     properties: z.object({
       id: z.string().min(1),
-      site_code: z.string().min(1),
-      surveyed_on: z.string().min(1),
-      cover_percent: z.number().finite().min(0).max(100).optional(),
-      species: z.string().optional(),
-      note: z.string().nullable().optional(),
-      created_by: z.string().nullable().optional(),
-      survey_ref: z.string().nullable().optional(),
     }),
   })),
 });
