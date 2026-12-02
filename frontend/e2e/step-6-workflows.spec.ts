@@ -188,6 +188,70 @@ test("E2E-03 filtering synchronizes polygons and selecting a row zooms to the sa
   await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
   expect(initialBbox).not.toBe(new URL(response.url()).searchParams.get("bbox"));
 });
+test("E2E-12 shared workspace URLs restore filters, Site selection, and browser history", async ({ page }) => {
+  await page.route("https://tiles.openfreemap.org/styles/liberty", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ version: 8, sources: {}, layers: [] }) }),
+  );
+  const detailResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith(`/api/sites/${siteCode}`),
+  );
+  await page.goto(`/?site=${siteCode}&province=92&status=poor&q=${siteCode}&token=private`);
+  expect((await detailResponse).ok()).toBeTruthy();
+
+  await expect(page.getByLabel("Search sites")).toHaveValue(siteCode);
+  await expect(page.getByLabel("Province", { exact: true })).toHaveValue("92");
+  await expect(page.getByLabel("Site status", { exact: true })).toHaveValue("poor");
+  await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.has("token")).toBe(false);
+  const sharedPage = await page.context().newPage();
+  await sharedPage.route("https://tiles.openfreemap.org/styles/liberty", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ version: 8, sources: {}, layers: [] }) }),
+  );
+  await sharedPage.goto(page.url());
+  await expect(sharedPage.getByLabel("Search sites")).toHaveValue(siteCode);
+  await expect(sharedPage.getByRole("region", { name: "Site detail" })).toBeVisible();
+  await sharedPage.close();
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
+  await page.getByRole("button", { name: "Close site detail" }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.has("site")).toBe(false);
+  await page.goBack();
+  await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
+  await expect(page.getByLabel("Search sites")).toHaveValue(siteCode);
+  await page.goForward();
+  await expect(page.getByRole("region", { name: "Site detail" })).toHaveCount(0);
+});
+
+test("E2E-13 malformed workspace URL values are ignored", async ({ page }) => {
+  await page.route("https://tiles.openfreemap.org/styles/liberty", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ version: 8, sources: {}, layers: [] }) }),
+  );
+  const collectionResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+  );
+  await page.goto(`/?site=%3Cscript%3E&province=999&status=admin&q=${"x".repeat(101)}`);
+  expect((await collectionResponse).ok()).toBeTruthy();
+  await expect(page.getByLabel("Search sites")).toHaveValue("");
+  await expect(page.getByLabel("Province", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("Site status", { exact: true })).toHaveValue("");
+  await expect(page.getByRole("region", { name: "Site detail" })).toHaveCount(0);
+  await expect.poll(() => new URL(page.url()).search).toBe("");
+});
+test("E2E-14 deleted linked Site remains selected with recoverable not-found state", async ({ page }) => {
+  await page.route("https://tiles.openfreemap.org/styles/liberty", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ version: 8, sources: {}, layers: [] }) }),
+  );
+  const missingCode = "ZZZ-999-NOT-FOUND";
+  const detailResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith(`/api/sites/${missingCode}`),
+  );
+  await page.goto(`/?site=${missingCode}`);
+  expect((await detailResponse).status()).toBe(404);
+  await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Site detail" }).getByRole("alert")).toContainText("Unable to load site detail");
+  await expect(page.getByRole("region", { name: "Site detail" })).toContainText(missingCode);
+  await expect.poll(() => new URL(page.url()).searchParams.get("site")).toBe(missingCode);
+});
 
 test("E2E-09 375px workspace supports keyboard Site selection and detail", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });

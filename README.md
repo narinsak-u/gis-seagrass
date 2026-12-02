@@ -151,6 +151,8 @@ The map loads Sites and Provinces for the current viewport. Search, filters, and
 
 Sign in to view Survey history and plot its loaded observation points. Admins can create, rename, edit boundaries, and retire Sites, and create, edit, or delete Surveys from the map. Anonymous users can browse Sites; Viewer and Editor accounts can also view Survey history, but only Admins can write. The UI uses keyboard-accessible editing controls and adapts to narrow screens. The map uses OpenFreeMap tiles and needs network access.
 
+Workspace links accept public `site`, `province`, `status`, and `q` query parameters. A linked Site loads by code even outside the initial viewport; Back/Forward restores selection and filters. Invalid values are ignored, and retired or missing Sites show a recoverable not-found state. Links never contain credentials or protected Survey data; sign-in remains required for Survey history.
+
 ## Dashboard and exports
 
 The `/dashboard` route is reachable from the shared `Map` / `Dashboard` header navigation; in-memory authentication state persists across routes. Filters (`province`, `from`, `to`) synchronize with the URL query string and work at 375 px with keyboard access.

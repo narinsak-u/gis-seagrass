@@ -32,9 +32,10 @@ import {
   type ProvinceNameLookup,
   type SiteFilterCriteria,
 } from "../filtering";
-import { SiteDetailPanel } from "./SiteDetailPanel";
+import { serializeWorkspaceUrl, parseWorkspaceUrl } from "@/src/features/map/url-state";
 import { SiteFilters } from "./SiteFilters";
 import { SiteTable } from "./SiteTable";
+import { SiteDetailPanel } from "./SiteDetailPanel";
 import { SitesWorkspacePanel } from "./SitesWorkspacePanel";
 import type { BboxBounds, SiteDetailFeature, SiteFeature } from "../types";
 import type { ViewportSitesState } from "../viewport";
@@ -88,6 +89,7 @@ export function SitesWorkspace({
   const setSignInOpen = useAuthStore((state) => state.setSignInOpen);
   const handleUnauthorized = useAuthStore((state) => state.handleUnauthorized);
 
+  const [urlHydrated, setUrlHydrated] = useState(false);
   const [viewportState, setViewportState] = useState<ViewportSitesState>(
     INITIAL_VIEWPORT_STATE,
   );
@@ -140,6 +142,53 @@ export function SitesWorkspace({
   }, [selectedSiteCode, token, sessionEpoch, user?.role]);
 
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const pendingLinkedFitCode = useRef<string | null>(null);
+  const urlWriteMode = useRef<"push" | "replace">("replace");
+  useEffect(() => {
+    const restore = () => {
+      const state = parseWorkspaceUrl(window.location.href);
+      setFilters(state.filters);
+      selectSite(state.site);
+      setSelectedFeature(null);
+      pendingLinkedFitCode.current = state.site;
+      urlWriteMode.current = "replace";
+      setUrlHydrated(true);
+    };
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [selectSite, setFilters]);
+  useEffect(() => {
+    if (!urlHydrated) return;
+    const nextUrl = serializeWorkspaceUrl(window.location.href, {
+      site: selectedSiteCode,
+      filters,
+    });
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) {
+      window.history[urlWriteMode.current === "push" ? "pushState" : "replaceState"](
+        null,
+        "",
+        nextUrl,
+      );
+    }
+    urlWriteMode.current = "replace";
+  }, [urlHydrated, selectedSiteCode, filters]);
+  const fitPendingLinkedSite = useCallback(() => {
+    const site = detailState.data;
+    const code = pendingLinkedFitCode.current;
+    const map = mapRef.current;
+    if (!code || site?.properties.code !== code || !map) return;
+    const bounds = computeSiteBounds(site.geometry);
+    if (bounds) {
+      map.fitBounds(
+        [[bounds.minLon, bounds.minLat], [bounds.maxLon, bounds.maxLat]],
+        { padding: { top: 64, bottom: 72, left: 48, right: 48 }, maxZoom: 14, duration: 550 },
+      );
+    }
+    pendingLinkedFitCode.current = null;
+  }, [detailState.data]);
+  useEffect(fitPendingLinkedSite, [fitPendingLinkedSite]);
   const onSelectedSiteChangeRef = useRef(onSelectedSiteChange);
   const onMapReadyRef = useRef(onMapReady);
 
@@ -220,8 +269,9 @@ export function SitesWorkspace({
 
   const handleMapReady = useCallback((map: maplibregl.Map) => {
     mapRef.current = map;
+    fitPendingLinkedSite();
     onMapReadyRef.current?.(map);
-  }, []);
+  }, [fitPendingLinkedSite]);
   const handleBoundaryEditModeChange = useCallback((active: boolean) => {
     setIsEditingBoundary(active);
   }, []);
@@ -248,6 +298,8 @@ export function SitesWorkspace({
       feature.properties.code !== selectedSiteCode &&
       !window.confirm("Discard boundary editing and switch Sites?")
     ) return;
+    urlWriteMode.current = selectedSiteCode === feature.properties.code ? "replace" : "push";
+    pendingLinkedFitCode.current = null;
     setSelectedFeature(feature);
     selectSite(feature.properties.code);
     setIsMobilePanelOpen(true);
@@ -277,6 +329,8 @@ export function SitesWorkspace({
         feature.properties.code !== selectedSiteCode &&
         !window.confirm("Discard boundary editing and switch Sites?")
       ) return;
+      urlWriteMode.current = selectedSiteCode === feature.properties.code ? "replace" : "push";
+      pendingLinkedFitCode.current = null;
       setSelectedFeature(feature);
       selectSite(feature.properties.code);
       setIsMobilePanelOpen(true);
@@ -295,8 +349,10 @@ export function SitesWorkspace({
 
   const handleCloseDetail = useCallback(() => {
     setSelectedFeature(null);
+    urlWriteMode.current = selectedSiteCode === null ? "replace" : "push";
+    pendingLinkedFitCode.current = null;
     selectSite(null);
-  }, [selectSite]);
+  }, [selectedSiteCode, selectSite]);
 
   const handleRetryDetail = useCallback(() => {
     void retryDetail();
