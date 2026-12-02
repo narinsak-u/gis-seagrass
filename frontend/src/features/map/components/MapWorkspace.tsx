@@ -82,6 +82,7 @@ export function MapWorkspace({
   onProvincesChange,
   siteSelectionEnabled = true,
 }: MapWorkspaceProps) {
+  const [layerVisibility, setLayerVisibility] = useState({ sites: true, provinces: true, surveys: true });
   const [settledBounds, setSettledBounds] = useState<BboxBounds | null>(null);
   const [basemapNotice, setBasemapNotice] = useState<string | null>(null);
   const [resetViewSignal, setResetViewSignal] = useState(0);
@@ -224,11 +225,31 @@ export function MapWorkspace({
               {siteCreationAction}
             </div>
           )}
+          <fieldset className="absolute right-3 top-14 z-20 rounded-lg border border-[#CFDDE0] bg-white/95 p-2 text-xs shadow">
+            <legend className="sr-only">Map layers</legend>
+            {(["sites", "provinces", "surveys"] as const).map((layer) => (
+              <label key={layer} className="flex min-h-8 items-center gap-2 px-1">
+                <input
+                  type="checkbox"
+                  checked={layerVisibility[layer]}
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    setLayerVisibility((current) => ({ ...current, [layer]: checked }));
+                  }}
+                />
+                {layer === "surveys" ? "Surveys" : layer[0].toUpperCase() + layer.slice(1)}
+              </label>
+            ))}
+            <p className="max-w-48 px-1 pt-1 text-[10px] text-[#52666B]">
+              Sign in and select a Site to view protected Survey points.
+            </p>
+          </fieldset>
           <SeagrassMap
             sites={displayedSites}
             provinces={provincesState.data}
             surveyPoints={surveyPoints}
             selectedSiteCode={selectedSiteCode}
+            layerVisibility={layerVisibility}
             siteSelectionEnabled={siteSelectionEnabled}
             surveyPointPlacementEnabled={surveyPointPlacementEnabled}
             onSurveyPointPlace={onSurveyPointPlace}

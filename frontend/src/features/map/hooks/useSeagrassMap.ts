@@ -19,10 +19,14 @@ import {
   EMPTY_FEATURE_COLLECTION,
   EMPTY_PROVINCE_COLLECTION,
   OPENFREEMAP_LIBERTY_STYLE_URL,
+  PROVINCE_CASING_LAYER_ID,
+  PROVINCE_FILL_LAYER_ID,
+  PROVINCE_LINE_LAYER_ID,
   PROVINCE_SOURCE_ID,
   SITE_FILL_LAYER_ID,
   SITE_OUTLINE_LAYER_ID,
   SITE_SOURCE_ID,
+  SURVEY_POINT_HALO_LAYER_ID,
   SURVEY_POINT_LAYER_ID,
   SURVEY_POINT_SOURCE_ID,
 } from "../map-constants";
@@ -88,6 +92,7 @@ export function useSeagrassMap({
   siteSelectionEnabled = true,
   surveyPointPlacementEnabled = false,
   onSurveyPointPlace,
+  layerVisibility = { sites: true, provinces: true, surveys: true },
 }: SeagrassMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -97,9 +102,10 @@ export function useSeagrassMap({
   const latestSitesRef = useRef<SiteFeatureCollection>(EMPTY_FEATURE_COLLECTION);
   const latestProvincesRef = useRef<ProvinceFeatureCollection>(EMPTY_PROVINCE_COLLECTION);
   const latestSurveyPointsRef = useRef<SurveyPointFeatureCollection>(EMPTY_SURVEY_POINT_COLLECTION);
+  const latestSelectedCodeRef = useRef(selectedSiteCode);
   const siteSelectionEnabledRef = useRef(siteSelectionEnabled);
   const surveyPointPlacementEnabledRef = useRef(surveyPointPlacementEnabled);
-  const latestSelectedCodeRef = useRef<string | null>(selectedSiteCode);
+  const latestLayerVisibilityRef = useRef(layerVisibility);
 
   const onInitialBoundsRef = useRef(onInitialBounds);
   const onSettledBoundsRef = useRef(onSettledBounds);
@@ -120,6 +126,7 @@ export function useSeagrassMap({
   siteSelectionEnabledRef.current = siteSelectionEnabled;
   surveyPointPlacementEnabledRef.current = surveyPointPlacementEnabled;
   latestSelectedCodeRef.current = selectedSiteCode;
+  latestLayerVisibilityRef.current = layerVisibility;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -157,6 +164,7 @@ export function useSeagrassMap({
         provinces: latestProvincesRef.current,
         surveyPoints: latestSurveyPointsRef.current,
         selectedSiteCode: latestSelectedCodeRef.current,
+        visibility: latestLayerVisibilityRef.current,
       });
       layersReadyRef.current = true;
     };
@@ -363,6 +371,18 @@ export function useSeagrassMap({
       duration: 500,
     });
   }, [resetViewSignal]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReadyRef.current) return;
+    for (const [enabled, ids] of [
+      [layerVisibility.sites, [SITE_FILL_LAYER_ID, SITE_OUTLINE_LAYER_ID]],
+      [layerVisibility.provinces, [PROVINCE_FILL_LAYER_ID, PROVINCE_CASING_LAYER_ID, PROVINCE_LINE_LAYER_ID]],
+      [layerVisibility.surveys, [SURVEY_POINT_HALO_LAYER_ID, SURVEY_POINT_LAYER_ID]],
+    ] as const) {
+      for (const id of ids) map.setLayoutProperty(id, "visibility", enabled ? "visible" : "none");
+    }
+  }, [layerVisibility]);
 
   return containerRef;
 }

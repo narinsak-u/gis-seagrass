@@ -23,4 +23,5 @@ export interface SeagrassMapProps {
   surveyPointPlacementEnabled?: boolean;
   /** Receives WGS84 longitude/latitude selected in Survey placement mode. */
   onSurveyPointPlace?: (coordinates: [number, number]) => void;
+  layerVisibility?: { sites: boolean; provinces: boolean; surveys: boolean };
 }

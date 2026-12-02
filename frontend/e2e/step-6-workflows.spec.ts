@@ -402,6 +402,25 @@ test("E2E-06 admin Survey API write is visible in Site history UI", async ({ pag
   await expect(history.getByText(note, { exact: true })).toBeVisible({ timeout: 15_000 });
 });
 
+test("map layer checkboxes work by keyboard on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await openWorkspace(page);
+
+  const layers = page.getByRole("group", { name: "Map layers" });
+  const sites = layers.getByRole("checkbox", { name: "Sites" });
+  const provinces = layers.getByRole("checkbox", { name: "Provinces" });
+  const surveys = layers.getByRole("checkbox", { name: "Surveys" });
+  await expect(sites).toBeChecked();
+  await expect(provinces).toBeChecked();
+  await expect(surveys).toBeChecked();
+  await surveys.focus();
+  await page.keyboard.press("Space");
+  await expect(surveys).not.toBeChecked();
+  await sites.focus();
+  await page.keyboard.press("Space");
+  await expect(sites).not.toBeChecked();
+});
+
 test("E2E-07 editor role is visible and admin-only Survey API write returns 403", async ({ page, request }) => {
   const token = await apiToken(request, "editor");
   await openWorkspace(page);

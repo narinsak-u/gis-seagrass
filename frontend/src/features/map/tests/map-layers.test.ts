@@ -35,6 +35,14 @@ function createMap() {
         if (index === -1) order.push(layer.id);
         else order.splice(index, 0, layer.id);
       },
+      setLayoutProperty: (id: string, property: string, value: unknown) => {
+        const layer = layers.get(id);
+        if (!layer || typeof layer !== "object") return;
+        const layout = "layout" in layer && layer.layout && typeof layer.layout === "object"
+          ? layer.layout
+          : {};
+        Object.assign(layer, { layout: { ...layout, [property]: value } });
+      },
     } as unknown as maplibregl.Map,
   };
 }
@@ -68,5 +76,27 @@ describe("Seagrass map layers", () => {
     ]);
     expect(new Set(order).size).toBe(order.length);
     expect(layers.size).toBe(order.length);
+  });
+
+  it("applies visibility to every layer in each selected group", () => {
+    const { map, layers } = createMap();
+    ensureSeagrassMapLayers(map, {
+      sites: EMPTY_FEATURE_COLLECTION,
+      provinces: EMPTY_PROVINCE_COLLECTION,
+      surveyPoints: EMPTY_SURVEY_POINT_COLLECTION,
+      selectedSiteCode: null,
+      visibility: { sites: false, provinces: true, surveys: false },
+    });
+    const visibility = (ids: string[]) =>
+      ids.map((id) => {
+        const layer = layers.get(id);
+        if (!layer || typeof layer !== "object" || !("layout" in layer)) return undefined;
+        return (layer.layout as { visibility?: string }).visibility;
+      });
+
+    expect(visibility([SITE_FILL_LAYER_ID, SITE_OUTLINE_LAYER_ID])).toEqual(["none", "none"]);
+    expect(visibility([PROVINCE_FILL_LAYER_ID, PROVINCE_CASING_LAYER_ID, PROVINCE_LINE_LAYER_ID]))
+      .toEqual(["visible", "visible", "visible"]);
+    expect(visibility([SURVEY_POINT_HALO_LAYER_ID, SURVEY_POINT_LAYER_ID])).toEqual(["none", "none"]);
   });
 });
