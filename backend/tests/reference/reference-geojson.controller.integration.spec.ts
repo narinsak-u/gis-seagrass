@@ -57,8 +57,9 @@ integration('GET /reference.geojson filters by WGS84 bbox and returns [longitude
   const { response, body } = await json('?bbox=99,9,101,11&zoom=14');
   expect(response.status).toBe(200);
   expect(body.type).toBe('FeatureCollection');
-  const features = body.features as Array<{ properties: { sourceRow: number }; geometry: { coordinates: number[][][][] } }>;
-  expect(features.map((feature) => feature.properties.sourceRow)).toStrictEqual([sourceRows[0]]);
+  const features = body.features as Array<{ id: number; properties: Record<string, unknown>; geometry: { coordinates: number[][][][] } }>;
+  expect(features.map((feature) => feature.id)).toStrictEqual([sourceRows[0]]);
+  expect(features[0].properties).not.toHaveProperty('sourceRow');
   expect(features[0].geometry.coordinates[0][0][0]).toStrictEqual([100, 10]);
 });
 
@@ -83,6 +84,11 @@ integration('GET /reference.geojson applies deterministic metric simplification 
   const simplified = features[0].geometry as { coordinates: number[][][][] };
   expect(features).toHaveLength(1);
   expect(repeatedFeatures.map((feature) => feature.geometry)).toStrictEqual(features.map((feature) => feature.geometry));
+  const valid = await database!.pool.query<{ valid: boolean }>(
+    'SELECT ST_IsValid(ST_GeomFromGeoJSON($1)) AS valid',
+    [JSON.stringify(features[0].geometry)],
+  );
+  expect(valid.rows[0].valid).toBe(true);
   expect(simplified.coordinates[0][0].length).toBeLessThan(fullFeatures[0].geometry.coordinates[0][0].length);
 });
 

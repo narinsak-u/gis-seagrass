@@ -29,7 +29,7 @@ export class ReferenceGeoJsonController {
         type: 'Feature' as const,
         id: sourceRow,
         geometry,
-        properties: { sourceRow, sourceFile, density },
+        properties: { sourceFile, density },
       })),
     };
   }

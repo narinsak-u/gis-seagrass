@@ -27,7 +27,7 @@ export class ReferenceGeoJsonRepository {
         sourceRow: referenceFeatures.sourceRow,
         sourceFile: referenceFeatures.sourceFile,
         density: referenceFeatures.density,
-        geometry: sql<ReferenceGeoJsonRow['geometry']>`ST_AsGeoJSON(${simplified}, 15)::jsonb`,
+        geometry: sql<ReferenceGeoJsonRow['geometry']>`ST_AsGeoJSON(${simplified}, ${zoom < 14 ? 5 : 15})::jsonb`,
       })
       .from(referenceFeatures)
       .where(sql`ST_Intersects(${referenceFeatures.geom}, ST_MakeEnvelope(${minLon}, ${minLat}, ${maxLon}, ${maxLat}, 4326))`)
