@@ -1,6 +1,7 @@
 import type { SiteWriteTransaction } from '../../site-survey-workflows';
 
 export interface SiteWriteRepository {
+  lockGeometryWrites(tx: SiteWriteTransaction): Promise<void>;
   create(tx: SiteWriteTransaction, site: SiteWriteInput, actorId: string): Promise<SiteFeature>;
   hasCode(tx: SiteWriteTransaction, code: string): Promise<boolean>;
   import(tx: SiteWriteTransaction, site: SiteWriteInput): Promise<boolean>;

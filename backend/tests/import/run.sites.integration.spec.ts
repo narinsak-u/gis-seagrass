@@ -79,14 +79,24 @@ afterAll(async () => {
 });
 
 integration('Site import validates shapes, reserves existing codes, and preserves existing values on changed source data', async () => {
+  const token = randomUUID().replaceAll('-', '').toUpperCase();
+  const blockedCode = `BLOCKED-${token.slice(0, 8)}`;
+  const blockerCode = `BLOCKER-${token.slice(8, 16)}`;
+  siteCodes.push(blockedCode, blockerCode);
+  await pool!.query(
+    `INSERT INTO sites (code,name,province_code,geom,area_rai)
+     VALUES ($1,'Import blocker',$2,ST_Multi(ST_GeomFromText('POLYGON((101.8 10.2,101.9 10.2,101.9 10.3,101.8 10.3,101.8 10.2))',4326)),1)`,
+    [blockerCode, provinceCodes[1]],
+  );
   const features = [
-    site(siteCodes[0], polygon(100.25, 10.25, 101.6, 10.75)),
-    site(siteCodes[1], { type: 'MultiPolygon', coordinates: [polygon(100.5, 10.25, 101.5, 10.75).coordinates] }),
+    site(siteCodes[0], polygon(100.6, 10.6, 100.9, 10.75)),
+    site(siteCodes[1], { type: 'MultiPolygon', coordinates: [polygon(100.65, 10.62, 100.8, 10.7).coordinates] }),
     site(siteCodes[2], polygon(102, 10.2, 103, 10.8)),
     site(siteCodes[3], polygon(100.2, 10.2, 100.8, 10.8), 'Invalid bowtie'),
-    site(siteCodes[4], polygon(100.2, 10.2, 100.8, 10.8)),
+    site(siteCodes[4], polygon(100.2, 10.3, 100.5, 10.8)),
     site(siteCodes[4], polygon(100.4, 10.2, 100.9, 10.8), 'Later duplicate'),
     site(siteCodes[5], { type: 'Polygon', coordinates: [[[181, 10], [182, 10], [182, 11], [181, 11], [181, 10]]] }, 'Invalid revision must not restore'),
+    site(blockedCode, polygon(101.82, 10.22, 101.88, 10.28)),
   ];
   features[3] = site(siteCodes[3], {
     type: 'Polygon',
@@ -94,9 +104,9 @@ integration('Site import validates shapes, reserves existing codes, and preserve
   }, 'Invalid bowtie');
   const coordinator = createSiteSurveyImportOperations(drizzle(pool!, { schema })).coordinator;
   const first = await importSiteFeatures(coordinator, features);
-  expect(first.summary).toStrictEqual({ inserted: 3, skipped_existing: 1, rejected: 3 });
+  expect(first.summary).toStrictEqual({ inserted: 2, skipped_existing: 1, rejected: 5 });
   expect(first.rejections.map(({ row, reason }) => [row, reason])).toStrictEqual([
-    [3, 'OUTSIDE_COVERAGE'], [4, 'INVALID_GEOMETRY'], [6, 'DUPLICATE_CODE'],
+    [2, 'SITE_OVERLAP'], [3, 'OUTSIDE_COVERAGE'], [4, 'INVALID_GEOMETRY'], [6, 'DUPLICATE_CODE'], [8, 'SITE_OVERLAP'],
   ]);
   const inserted = await pool!.query<{
     code: string; name: string; province_code: string; geometrytype: string; srid: number;
@@ -119,8 +129,6 @@ integration('Site import validates shapes, reserves existing codes, and preserve
   expect(large.created_by).toBe(null);
   expect(large.updated_by).toBe(null);
   expect(large.area_rai).toBe(large.expected_area);
-  const tie = inserted.rows.find((row) => row.code === siteCodes[1])!;
-  expect(tie.province_code).toBe(provinceCodes[0]);
   expect(inserted.rows.find((row) => row.code === siteCodes[4])?.name).toBe(`Site ${siteCodes[4]}`);
   expect(inserted.rows.find((row) => row.code === siteCodes[5])?.name).toBe('Historical');
   expect(inserted.rows.find((row) => row.code === siteCodes[5])?.deleted_at).toBeTruthy();
@@ -130,7 +138,7 @@ integration('Site import validates shapes, reserves existing codes, and preserve
     [siteCodes],
   );
   const second = await importSiteFeatures(coordinator, features);
-  expect(second.summary).toStrictEqual({ inserted: 0, skipped_existing: 4, rejected: 3 });
+  expect(second.summary).toStrictEqual({ inserted: 0, skipped_existing: 3, rejected: 5 });
   const afterRerun = await pool!.query(
     'SELECT code,name,province_code,area_rai,version,created_at,updated_at,deleted_at FROM sites WHERE code = ANY($1::text[]) ORDER BY code', [siteCodes],
   );
@@ -151,11 +159,11 @@ integration('standalone CLI imports Sites and Surveys through module operations 
   await writeFile(join(cliDirectory, 'species.json'), '[]');
   await writeFile(join(cliDirectory, 'seagrass_sites.geojson'), JSON.stringify({
     type: 'FeatureCollection',
-    features: [site(cliSiteCode, polygon(100.3, 10.3, 100.4, 10.4))],
+    features: [site(cliSiteCode, polygon(100.1, 10.65, 100.15, 10.7))],
   }));
   await writeFile(join(cliDirectory, 'surveys.csv'), [
     'survey_ref,site_code,lon,lat,surveyed_on,cover_percent,species',
-    `${cliSurveyRef},${cliSiteCode},100.35,10.35,${today.rows[0].today},40,${cliSpeciesCode}`,
+    `${cliSurveyRef},${cliSiteCode},100.125,10.675,${today.rows[0].today},40,${cliSpeciesCode}`,
   ].join('\n'));
   const run = () => spawnSync('npm', ['run', 'import'], {
     cwd: process.cwd(),

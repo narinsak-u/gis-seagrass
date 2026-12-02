@@ -14,7 +14,7 @@ Step 2 import treats every existing Site code as reserved, including codes on So
 
 Site codes remain permanently reserved after soft deletion; the database enforces uniqueness across historical and active rows. API reads include active Sites only, including when the optional status filter is present. A Site with any linked Surveys cannot be soft-deleted.
 
-Sites may overlap; no overlap ban is enforced. Create and geometry updates require positive-area Province coverage. Geometry updates recompute Province and area, and preserve every linked Survey within 50 meters using `ST_DWithin` on geography. Survey insertion and Site edit/delete serialize per Site, including importer writes. PATCH checks and increments version atomically.
+Active Site interiors may overlap by at most 1 m². New API Sites and imported Sites reject larger geodesic intersection areas; boundary-only contact and overlaps of exactly 1 m² are accepted. Soft-deleted geometries do not block writes, but their codes remain reserved.
 
 Step 3 initially shipped unauthenticated writes. Step 5 requires an active admin token for every Site write.
 
@@ -73,7 +73,7 @@ Drizzle's migration journal applies `0000_enable_postgis.sql` before `0001_creat
 
 ## Concurrency and scaling limits
 
-The importer-wide PostgreSQL advisory lock `192837465` serializes importer instances. Importer and Site API writes also lock the corresponding Site row with `FOR UPDATE`; Step 4 Survey writes must use the same row lock to preserve per-Site spatial and active-Site invariants.
+Site geometry creates and imports acquire transaction-scoped advisory lock `192837466` before checking overlap and writing. Geometry-write lock order: advisory lock, then any Site row lock; geometry PATCH is not yet enrolled. The importer session lock `192837465` is independent and acquired before import transactions. These checks and concurrency behavior remain to be verified against disposable PostGIS.
 
 No worker model, replicas, load balancing, or production scaling configuration exists. Design those policies when their use cases are in scope; do not infer them from the schema or import lock.
 
