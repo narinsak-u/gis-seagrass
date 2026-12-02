@@ -265,7 +265,7 @@ export function MapWorkspace({
               {siteCreationAction}
             </div>
           )}
-          <div className="absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-2">
+          <div className="absolute right-3 top-28 z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-2">
             <fieldset className="rounded-lg border border-[#CFDDE0] bg-white/95 p-2 text-xs shadow">
               <legend className="sr-only">Basemap</legend>
               <label className="flex min-h-8 items-center gap-2 px-1 font-medium">

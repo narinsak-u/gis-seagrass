@@ -467,6 +467,12 @@ test("map layer checkboxes work by keyboard on mobile", async ({ page }) => {
   const basemapBounds = await basemap.boundingBox();
   expect(basemapBounds).not.toBeNull();
   expect(basemapBounds!.x + basemapBounds!.width).toBeLessThanOrEqual(375);
+  const zoomedViewport = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+    { timeout: 10_000 },
+  );
+  await page.getByRole("button", { name: "Zoom in" }).click({ timeout: 10_000 });
+  await zoomedViewport;
   const brightStyle = page.waitForResponse((response) =>
     new URL(response.url()).pathname.endsWith("/styles/bright"),
   );
