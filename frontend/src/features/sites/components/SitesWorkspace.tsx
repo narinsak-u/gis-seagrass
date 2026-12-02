@@ -566,6 +566,9 @@ export function SitesWorkspace({
       visibleSitesOverride={filteredCollection}
       selectedSiteCode={selectedSiteCode}
       surveyPoints={surveyHistoryState.points}
+      surveyToken={token}
+      surveyRole={user?.role}
+      surveySessionEpoch={sessionEpoch}
       surveyPointPlacementEnabled={surveyPointPlacementActive}
       onSurveyPointPlace={handleSurveyPointPlace}
       onSelectSite={handleSelectPolygon}

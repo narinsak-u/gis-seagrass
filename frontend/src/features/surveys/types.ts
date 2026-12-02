@@ -44,13 +44,13 @@ export interface SurveyHistoryState {
 
 export interface SurveyPointProperties {
   id: string;
-  siteCode: string;
-  surveyed_on: string;
-  cover_percent: number;
-  species: string;
-  note: string | null;
-  created_by: string | null;
-  survey_ref: string | null;
+  siteCode?: string;
+  surveyed_on?: string;
+  cover_percent?: number;
+  species?: string;
+  note?: string | null;
+  created_by?: string | null;
+  survey_ref?: string | null;
 }
 
 export interface SurveyPointFeature {

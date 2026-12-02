@@ -560,3 +560,96 @@ test("E2E-07 editor role is visible and admin-only Survey API write returns 403"
   });
   expect(response.status()).toBe(403);
 });
+
+test("authorized viewport Surveys request only at map zoom 12+ with layer enabled", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/surveys.geojson")) requests.push(request.url());
+  });
+  await openWorkspace(page);
+  await expect.poll(() => requests.length).toBe(0);
+  await signIn(page, "viewer");
+  const zoomIn = page.getByRole("button", { name: "Zoom in" });
+  for (let i = 0; i < 4; i += 1) {
+    const settled = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+    );
+    await zoomIn.click();
+    await settled;
+  }
+  expect(requests).toHaveLength(0);
+  const settled = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+  );
+  await zoomIn.click();
+  await settled;
+  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(0);
+
+  const surveys = page.getByRole("checkbox", { name: "Surveys" });
+  await surveys.uncheck();
+  const requestCount = requests.length;
+  const nextSettled = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+  );
+  await zoomIn.click();
+  await nextSettled;
+  expect(requests).toHaveLength(requestCount);
+});
+
+test("viewport Survey points clear on sign-out despite an in-flight response", async ({ page }) => {
+  let requestCount = 0;
+  const { promise: secondRequestStarted, resolve: notifySecondRequest } = Promise.withResolvers<void>();
+  const { promise: secondResponseGate, resolve: releaseSecondResponse } = Promise.withResolvers<void>();
+  const { promise: secondResponseSettled, resolve: notifySecondResponse } = Promise.withResolvers<void>();
+  await page.route("**/api/surveys.geojson?*", async (route) => {
+    requestCount += 1;
+    if (requestCount === 2) {
+      notifySecondRequest();
+      await secondResponseGate;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        type: "FeatureCollection",
+        features: [{
+          type: "Feature",
+          id: `viewport-${requestCount}`,
+          geometry: { type: "Point", coordinates: [98.85, 8.05] },
+          properties: { id: `viewport-${requestCount}` },
+        }],
+      }),
+    });
+    if (requestCount === 2) notifySecondResponse();
+  });
+  await openWorkspace(page);
+  await signIn(page, "viewer");
+  const zoomIn = page.getByRole("button", { name: "Zoom in" });
+  for (let i = 0; i < 5; i += 1) {
+    const settled = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+    );
+    await zoomIn.click();
+    await settled;
+  }
+  const point = page.locator('[data-layer="survey-point"]');
+  await expect(point).toContainText("1 plotted");
+  const nextSettled = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+  );
+  await zoomIn.click();
+  await nextSettled;
+  await secondRequestStarted;
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(point).toContainText("Selected site");
+  releaseSecondResponse();
+  await secondResponseSettled;
+  await page.waitForTimeout(250);
+  await expect(point).toContainText("Selected site");
+  const afterLogout = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+  );
+  await zoomIn.click();
+  await afterLogout;
+  expect(requestCount).toBe(2);
+});

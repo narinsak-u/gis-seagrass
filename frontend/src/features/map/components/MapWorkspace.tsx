@@ -23,6 +23,9 @@ import {
   type ViewportSitesState,
 } from "@/src/features/sites/viewport";
 import type { SurveyPointFeatureCollection } from "@/src/features/surveys/types";
+import { fetchSurveyViewport, shouldFetchSurveyViewport } from "@/src/features/surveys/viewport-api";
+import { isAuthorizedSurveyRole } from "@/src/features/surveys/types";
+
 import { AppHeader } from "@/src/features/shared/components/AppHeader";
 import { SeagrassMap } from "./SeagrassMap";
 import { MapWorkspaceStatus } from "./MapWorkspaceStatus";
@@ -42,6 +45,9 @@ export interface MapWorkspaceProps {
   selectedSiteCode?: string | null;
   /** Optional selected-Site Survey points plotted above Site polygons (Ticket 05). */
   surveyPoints?: SurveyPointFeatureCollection | null;
+  surveyToken?: string | null;
+  surveyRole?: string | null;
+  surveySessionEpoch?: number;
   /** Whether a map click should place a Survey point draft. */
   surveyPointPlacementEnabled?: boolean;
   /** Receives coordinates selected while placing a Survey point. */
@@ -71,6 +77,9 @@ export function MapWorkspace({
   provinceFilter,
   visibleSitesOverride,
   selectedSiteCode = null,
+  surveyToken = null,
+  surveyRole = null,
+  surveySessionEpoch = 0,
   surveyPoints = null,
   surveyPointPlacementEnabled = false,
   onSurveyPointPlace,
@@ -82,6 +91,7 @@ export function MapWorkspace({
   onProvincesChange,
   siteSelectionEnabled = true,
 }: MapWorkspaceProps) {
+  const [zoom, setZoom] = useState(0);
   const [layerVisibility, setLayerVisibility] = useState({ sites: true, provinces: true, surveys: true });
   const [basemapStyle, setBasemapStyle] = useState<"liberty" | "bright">("liberty");
   const [resetViewSignal, setResetViewSignal] = useState(0);
@@ -109,6 +119,32 @@ export function MapWorkspace({
     isValidBboxBounds(normalizedBounds)
       ? formatBbox(normalizedBounds)
       : null;
+  const surveyEligible = shouldFetchSurveyViewport({
+    enabled: Boolean(surveyToken && layerVisibility.surveys && bboxString && !viewportPending),
+    role: surveyRole,
+    selectedSiteCode,
+    zoom,
+  });
+  const surveyViewportQuery = useQuery({
+    queryKey: ["surveys", "viewport", surveySessionEpoch, bboxString],
+    queryFn: ({ signal }) => fetchSurveyViewport({ bbox: bboxString!, token: surveyToken!, signal }),
+    enabled: surveyEligible,
+  });
+  useEffect(() => {
+    if (!surveyToken || !isAuthorizedSurveyRole(surveyRole)) {
+      void queryClient.cancelQueries({ queryKey: ["surveys", "viewport"] });
+      queryClient.removeQueries({ queryKey: ["surveys", "viewport"] });
+    }
+  }, [surveyToken, surveyRole, queryClient]);
+  useEffect(() => {
+    if (!surveyEligible) void queryClient.cancelQueries({ queryKey: ["surveys", "viewport"] });
+  }, [surveyEligible, queryClient]);
+  const authorized = Boolean(surveyToken && isAuthorizedSurveyRole(surveyRole));
+  const visibleSurveyPoints = authorized && selectedSiteCode
+    ? surveyPoints?.features.every((feature) => feature.properties.siteCode === selectedSiteCode)
+      ? surveyPoints
+      : null
+    : authorized && surveyEligible ? surveyViewportQuery.data ?? null : null;
   const provincesQuery = useQuery({
     ...provinceViewportQueryOptions(bboxString ?? ""),
     enabled: bboxString !== null && !viewportPending,
@@ -153,14 +189,16 @@ export function MapWorkspace({
     if (bboxString && !viewportPending) void sitesQuery.refetch();
   }, [retrySignal, sitesQuery.refetch, bboxString, viewportPending]);
 
-  const handleInitialBounds = useCallback((bounds: BboxBounds) => {
+  const handleInitialBounds = useCallback((bounds: BboxBounds, initialZoom: number) => {
+    setZoom(initialZoom);
     onViewportBoundsChangeRef.current?.(bounds);
     viewportDebouncerRef.current?.cancel();
     setViewportPending(false);
     setSettledBounds(bounds);
   }, []);
 
-  const handleSettledBounds = useCallback((bounds: BboxBounds) => {
+  const handleSettledBounds = useCallback((bounds: BboxBounds, nextZoom: number) => {
+    setZoom(nextZoom);
     onViewportBoundsChangeRef.current?.(bounds);
     const nextBounds = isValidBboxBounds(bounds) ? normalizeBboxBounds(bounds) : null;
     if (bboxString && nextBounds && isValidBboxBounds(nextBounds) && formatBbox(nextBounds) === bboxString) {
@@ -168,6 +206,7 @@ export function MapWorkspace({
     }
     void queryClient.cancelQueries({ queryKey: ["sites", "viewport"] });
     void queryClient.cancelQueries({ queryKey: ["provinces", "viewport"] });
+    void queryClient.cancelQueries({ queryKey: ["surveys", "viewport"] });
     setViewportPending(true);
     onViewportStateChangeRef.current?.({
       status: "loading",
@@ -268,14 +307,16 @@ export function MapWorkspace({
                 </label>
               ))}
               <p className="max-w-48 px-1 pt-1 text-[10px] text-[#52666B]">
-                Sign in and select a Site to view protected Survey points.
+                {isAuthorizedSurveyRole(surveyRole) && surveyToken
+                  ? "Surveys shown at zoom 12+ or for the selected Site."
+                  : "Sign in with an authorized role to view protected Survey points."}
               </p>
             </fieldset>
           </div>
           <SeagrassMap
             sites={displayedSites}
             provinces={provincesState.data}
-            surveyPoints={surveyPoints}
+            surveyPoints={visibleSurveyPoints}
             selectedSiteCode={selectedSiteCode}
             layerVisibility={layerVisibility}
             basemapStyle={basemapStyle}
@@ -296,7 +337,7 @@ export function MapWorkspace({
             provinceState={provincesState}
             siteCount={siteCount}
             provinceCount={provinceCount}
-            surveyPointCount={surveyPoints?.features.length ?? 0}
+            surveyPointCount={visibleSurveyPoints?.features.length ?? 0}
             basemapNotice={basemapNotice}
             onRetrySites={handleRetry}
             onResetView={handleResetView}

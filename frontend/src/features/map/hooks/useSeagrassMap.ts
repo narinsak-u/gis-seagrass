@@ -187,11 +187,11 @@ export function useSeagrassMap({
 
     const handleLoad = () => {
       onMapReadyRef.current?.(map);
-      onInitialBoundsRef.current(readMapBounds(map));
+      onInitialBoundsRef.current(readMapBounds(map), map.getZoom());
     };
 
     const handleMoveEnd = () => {
-      onSettledBoundsRef.current(readMapBounds(map));
+      onSettledBoundsRef.current(readMapBounds(map), map.getZoom());
     };
 
     const handleSurveyPointClick = (event: maplibregl.MapLayerMouseEvent) => {

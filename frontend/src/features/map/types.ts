@@ -13,8 +13,8 @@ export interface SeagrassMapProps {
   surveyPoints?: SurveyPointFeatureCollection | null;
   selectedSiteCode?: string | null;
   resetViewSignal?: number;
-  onInitialBounds: (bounds: BboxBounds) => void;
-  onSettledBounds: (bounds: BboxBounds) => void;
+  onInitialBounds: (bounds: BboxBounds, zoom: number) => void;
+  onSettledBounds: (bounds: BboxBounds, zoom: number) => void;
   onSelectSite?: (feature: SiteFeature) => void;
   onMapReady?: (map: maplibregl.Map) => void;
   onBasemapError?: (message: string) => void;
