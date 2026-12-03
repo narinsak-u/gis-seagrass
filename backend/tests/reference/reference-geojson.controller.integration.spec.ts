@@ -77,19 +77,48 @@ integration('GET /reference.geojson returns stored geometry unchanged at zoom 14
 integration('GET /reference.geojson applies deterministic metric simplification below zoom 14 without dropping features', async () => {
   const { body: first } = await json('?bbox=99,9,101,11&zoom=13');
   const { body: repeated } = await json('?bbox=99,9,101,11&zoom=13');
+  const { body: lowZoom } = await json('?bbox=99,9,101,11&zoom=10');
   const { body: full } = await json('?bbox=99,9,101,11&zoom=14');
   const features = first.features as Array<{ geometry: unknown }>;
   const repeatedFeatures = repeated.features as Array<{ geometry: unknown }>;
+  const lowZoomFeatures = lowZoom.features as Array<{ properties: { featureCount?: number }; geometry: { coordinates: number[][][][] } }>;
   const fullFeatures = full.features as Array<{ geometry: { coordinates: number[][][][] } }>;
   const simplified = features[0].geometry as { coordinates: number[][][][] };
   expect(features).toHaveLength(1);
   expect(repeatedFeatures.map((feature) => feature.geometry)).toStrictEqual(features.map((feature) => feature.geometry));
-  const valid = await database!.pool.query<{ valid: boolean }>(
-    'SELECT ST_IsValid(ST_GeomFromGeoJSON($1)) AS valid',
-    [JSON.stringify(features[0].geometry)],
-  );
-  expect(valid.rows[0].valid).toBe(true);
+  expect(lowZoomFeatures).toHaveLength(1);
+  expect(lowZoomFeatures[0].properties.featureCount).toBe(1);
+  for (const geometry of [features[0].geometry, lowZoomFeatures[0].geometry]) {
+    const valid = await database!.pool.query<{ valid: boolean }>(
+      'SELECT ST_IsValid(ST_GeomFromGeoJSON($1)) AS valid',
+      [JSON.stringify(geometry)],
+    );
+    expect(valid.rows[0].valid).toBe(true);
+  }
   expect(simplified.coordinates[0][0].length).toBeLessThan(fullFeatures[0].geometry.coordinates[0][0].length);
+  expect(lowZoomFeatures[0].geometry.coordinates[0][0].length).toBeLessThan(fullFeatures[0].geometry.coordinates[0][0].length);
+});
+integration('GET /reference.geojson preserves grouped feature counts and valid topology after low-zoom dissolve', async () => {
+  const sourceRow = -Number.parseInt(randomUUID().replaceAll('-', '').slice(0, 7), 16) - 1;
+  await database!.pool.query(
+    `INSERT INTO reference_features (source_row, source_file, density, geom)
+     VALUES ($1, 'test.shp', 'dense',
+       ST_Multi(ST_GeomFromText('POLYGON((100.01 10.01,100.02 10.01,100.02 10.02,100.01 10.02,100.01 10.01))',4326)))`,
+    [sourceRow],
+  );
+  try {
+    const { body } = await json('?bbox=99,9,101,11&zoom=10');
+    const features = body.features as Array<{ properties: { featureCount?: number }; geometry: unknown }>;
+    const grouped = features.find((feature) => feature.properties.featureCount === 2);
+    expect(grouped).toBeDefined();
+    const valid = await database!.pool.query<{ valid: boolean }>(
+      'SELECT ST_IsValid(ST_GeomFromGeoJSON($1)) AS valid',
+      [JSON.stringify(grouped!.geometry)],
+    );
+    expect(valid.rows[0].valid).toBe(true);
+  } finally {
+    await database!.pool.query('DELETE FROM reference_features WHERE source_row = $1', [sourceRow]);
+  }
 });
 
 integration('GET /reference.geojson rejects missing or malformed bbox and zoom with shared 400 envelope', async () => {

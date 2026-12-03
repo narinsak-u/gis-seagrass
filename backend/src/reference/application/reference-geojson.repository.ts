@@ -1,9 +1,10 @@
 import type { BboxTuple } from '../../sites';
 
 export interface ReferenceGeoJsonRow {
-  sourceRow: number;
+  id: number | string;
   sourceFile: string;
   density: string;
+  featureCount?: number;
   geometry: { type: 'MultiPolygon'; coordinates: number[][][][] };
 }
 

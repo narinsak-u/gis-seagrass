@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ApplicationError, isRecord } from '../../shared';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { sites } from '../../platform/database';
 import type { SiteWriteTransaction } from '../../site-survey-workflows';
 import type { LockedSite, SiteFeature, SitePatch, SiteSpatial, SiteWriteInput, SiteWriteRepository } from '../application/site-write.repository';
@@ -204,21 +204,21 @@ function siteMultiPolygon(source: string) {
   return sql`ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(${source}), 4326))`;
 }
 async function assertNoActiveOverlap(tx: DrizzleTransaction, source: string, excludedSiteId?: string): Promise<void> {
-  const result = await tx.execute<{ overlaps: boolean }>(sql`
-    WITH candidate AS MATERIALIZED (
-      SELECT ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(${source}), 4326)) AS geom
+  const candidate = sql`ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(${source}), 4326))`;
+  const existing = await tx
+    .select({ id: sites.id })
+    .from(sites)
+    .where(
+      and(
+        isNull(sites.deletedAt),
+        ...(excludedSiteId ? [ne(sites.id, BigInt(excludedSiteId))] : []),
+        sql`${sites.geom} && ${candidate}`,
+        sql`ST_Intersects(${sites.geom}, ${candidate})`,
+        sql`ST_Area(ST_Intersection(${sites.geom}, ${candidate})::geography) > 1`,
+      ),
     )
-    SELECT EXISTS (
-      SELECT 1
-        FROM sites s CROSS JOIN candidate c
-       WHERE s.deleted_at IS NULL
-         AND (${excludedSiteId ? sql`s.id <> ${BigInt(excludedSiteId)}` : sql`TRUE`})
-         AND s.geom && c.geom
-         AND ST_Intersects(s.geom, c.geom)
-         AND ST_Area(ST_Intersection(s.geom, c.geom)::geography) > 1
-    ) AS overlaps
-  `);
-  if (result.rows[0].overlaps) {
+    .limit(1);
+  if (existing.length) {
     throw new ApplicationError('SITE_OVERLAP', 'Site overlaps an active Site by more than 1 square meter');
   }
 }

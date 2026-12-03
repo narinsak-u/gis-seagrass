@@ -170,7 +170,8 @@ integration('DELETE /sites and Survey import serialize both lock orders', async 
     const code = `DELETE-RACE-${suffix}-${siteToken}`;
     const ref = `delete-race-${suffix}-${siteToken}`;
     surveyRefs.push(ref);
-    const created = await createSite(siteFeature(code, polygon(100.1, 10.1, 100.2, 10.2)));
+    const west = importFirst ? 100.7 : 100.85;
+    const created = await createSite(siteFeature(code, polygon(west, 10.6, west + 0.05, 10.65)));
     expect(created.response.status).toBe(201);
     const coordinator = await pool!.connect();
     const importer = await pool!.connect();
@@ -182,7 +183,7 @@ integration('DELETE /sites and Survey import serialize both lock orders', async 
       const record: ParsedSurvey = {
         row: 2,
         values: {
-          survey_ref: ref, site_code: code, lon: '100.15', lat: '10.15',
+          survey_ref: ref, site_code: code, lon: String(west + 0.025), lat: '10.625',
           surveyed_on: date.rows[0].today, cover_percent: '40', species: importSpeciesCode,
         },
       };
@@ -190,14 +191,14 @@ integration('DELETE /sites and Survey import serialize both lock orders', async 
       let deletePromise: Promise<Response>;
       if (importFirst) {
         importPromise = importSurveyRecords(importer, [record]);
-        await waitForBlockedQuery('ST_DWithin(ST_SetSRID');
+        await waitForBlockedQuery('ST_Distance(ST_SetSRID');
         deletePromise = deleteSite(code);
         await waitForBlockedQuery('ST_AsGeoJSON(');
       } else {
         deletePromise = deleteSite(code);
         await waitForBlockedQuery('ST_AsGeoJSON(');
         importPromise = importSurveyRecords(importer, [record]);
-        await waitForBlockedQuery('ST_DWithin(ST_SetSRID');
+        await waitForBlockedQuery('ST_Distance(ST_SetSRID');
       }
       await coordinator.query('COMMIT');
       committed = true;

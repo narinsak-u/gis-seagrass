@@ -25,3 +25,6 @@ An administrative region identified by a two-digit code and Thai name that conta
 **Monthly cover trend**:
 The mean seagrass cover percentage across Surveys recorded in each calendar month, distinct from Site status.
 _Avoid_: Historical Site status
+
+**Reference feature**:
+A non-operational seagrass context polygon imported from a separate projected UTM reference dataset (`EPSG:32647` transformed to `EPSG:4326`), stored independently of monitored Sites with no Site code, Site status, or Survey linkage.

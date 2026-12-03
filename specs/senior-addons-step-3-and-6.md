@@ -1,6 +1,7 @@
 # GIS Seagrass — Senior Add-ons Implementation Specification (Steps 3 & 6)
 
 **Status:** Draft — not implemented or verified  
+**Status:** Implemented and locally verified on disposable PostGIS and isolated Playwright; accepted-work commits pending (supplied input is extracted SHP/SHX/DBF, not ZIP/PRJ)
 **Repository basis:** `narinsak-u/gis-seagrass`, `main` at `9ee31757789d1a63a83a69c9c1e656ebf97ed883` (read-only review)  
 **Scope:** Step 3 spatial/API/import enhancements and Step 6 map experience enhancements; no Step 7 or Step 8 feature work  
 **Commit prefixes:** `step-3:` for Step 3 changes; `step-6:` for Step 6 changes (keep independent commits)
@@ -27,9 +28,9 @@ Extend the existing Step 3 Site API and Step 2 importer to fulfill **all four Se
 1. Reject overlapping interiors of active Site polygons when **intersection area exceeds 1 m²**; mere touching and overlap <= 1 m² are allowed. Return `409 SITE_OVERLAP`. Enforce same rule for seed Site import, rejecting later overlapping records.
 2. When a geometry PATCH would leave existing Surveys farther than **50 m** from the new Site, return `409 SURVEYS_OUTSIDE` including `error.details.surveyIds`.
 3. Preserve correctness when a geometry shrink and Survey insertion occur concurrently (shared Site lock/transaction), documented in `DESIGN.md`.
-4. Import `seagrass_large_utm.zip` as a **separate reference GIS layer** with explicit source CRS **EPSG:32647** (input lacks `.prj`). Provide `GET /reference.geojson?bbox=&zoom=` with zoom-dependent simplification. For bbox covering one province at zoom 10: **<= 300 ms** response time and **<= 500 KB** body; at zoom >= 14 return full-detail geometry. Publish reproducible benchmark measurements in README.
+4. Import the supplied extracted `seagrass_large_utm/` SHP, SHX, and DBF components as a **separate reference GIS layer** with explicit source CRS **EPSG:32647** (input lacks `.prj`). Provide `GET /reference.geojson?bbox=&zoom=` with zoom-dependent simplification. For bbox covering one province at zoom 10: **<= 300 ms** response time and **<= 500 KB** body; at zoom >= 14 return full-detail geometry. Publish reproducible benchmark measurements in README.
 
-**Baseline assessment:** site/Survey `FOR UPDATE` and atomic transactions already exist; `SURVEYS_OUTSIDE` currently lacks Survey IDs; Site overlap policy currently allows overlaps; no reference layer endpoint/import observed. Confirm again on implementation branch.
+**Baseline assessment (before the Senior add-on):** Site/Survey `FOR UPDATE` and atomic transactions existed; `SURVEYS_OUTSIDE` omitted Survey IDs; Site overlap was allowed; no reference layer endpoint/import existed. The acceptance checks below govern the current extension.
 
 ### 2. Invariants / non-goals
 
@@ -38,7 +39,7 @@ Extend the existing Step 3 Site API and Step 2 importer to fulfill **all four Se
 - Do not change existing import order or idempotency, repair invalid shapes, swap axis order or reproject source files implicitly.
 - Reference polygons are **not** operational Sites: no Site codes/status, Survey linkage, or cross-entity overlap restriction on reference features.
 - No vector tile server, Redis, general-purpose GIS query framework, or Step 7/8/9 feature work.
-- Source archive `seagrass_large_utm.zip` is **not present in the materials available for this draft**. Do not claim CRS/schema/benchmark success until inspected and tested on the actual supplied archive.
+- The supplied source consists of extracted SHP, SHX, and DBF files in `backend/seed-data/seagrass_large_utm/`; the original ZIP and `.prj` are absent. Verify CRS, schema, and performance using those actual components; do not claim ZIP decoding was tested or fabricate a ZIP.
 
 ### 3. Senior requirement S3-S01 — Site overlap
 
@@ -85,9 +86,9 @@ Ensure import Survey writes observe the same lock and rollback rules. Document e
 #### Ingestion
 
 - Introduce a dedicated reference table (e.g. `reference_features`) via a **new versioned migration**, never modify previously applied migrations.
-- Use a separate import command/phase. Read actual archive entries and geometry metadata; source EPSG:32647 is **explicitly declared** since `.prj` is missing. Transform to target EPSG:4326 with PostGIS `ST_Transform` (or equivalent verified CRS-correct import tool). Never relabel UTM coordinates as 4326 with `ST_SetSRID` alone.
-- Store raw/full-detail geometry, stable reference ID, and GiST spatial index. Use original attributes only if present; preserve provenance and per-record rejection/reporting. Never modify source ZIP.
-- Implement re-runnable, conflict-safe import and document source-specific failures. Ensure reference import does not silently become a startup prerequisite for existing small-data deployments before the archive is provided.
+- Use a separate import command/phase. Read the supplied extracted shapefile components and geometry metadata; source EPSG:32647 is **explicitly declared** since `.prj` is missing. Transform to target EPSG:4326 with PostGIS `ST_Transform` (or equivalent verified CRS-correct import tool). Never relabel UTM coordinates as 4326 with `ST_SetSRID` alone.
+- Store raw/full-detail geometry, stable reference ID, and GiST spatial index. Use original attributes only if present; preserve provenance and per-record rejection/reporting. Never modify source shapefile components.
+- Implement re-runnable, conflict-safe import and document source-specific failures. Ensure reference import does not silently become a startup prerequisite for existing small-data deployments without reference data.
 
 #### Read endpoint
 
@@ -98,7 +99,7 @@ GET /reference.geojson?bbox=minLon,minLat,maxLon,maxLat&zoom=10
 - BBOX required, WGS84 lon/lat order, valid bounds; zoom required numeric/integer within documented supported map range; reject malformed inputs with shared error envelope and 400.
 - Query **only bbox-intersecting** reference features. Low zoom: generalize geometry based on zoom using `ST_SimplifyPreserveTopology` or another explicitly justified strategy in a suitable metric CRS; never drop the feature merely to meet size budget without documenting tiling/feature cap behavior.
 - Zoom >= 14 must return original full-detail geometry (not pre-simplified storage). Ensure correct GeoJSON coordinate order and valid FeatureCollection.
-- Make thresholds deterministic; avoid arbitrary hidden truncation. If zoom 10 cannot meet 500 KB for the supplied reference archive, change the query/generalization strategy and measure again; do **not** claim compliance by benchmarking an empty bbox.
+- Make thresholds deterministic; avoid arbitrary hidden truncation. If zoom 10 cannot meet 500 KB for the supplied extracted reference source, change the query/generalization strategy and measure again; do **not** claim compliance by benchmarking an empty bbox.
 
 #### Performance acceptance
 
@@ -136,7 +137,7 @@ Keep Drizzle-first policy (ADR-0003). Parameterized PostGIS `sql` expressions ar
 | S3-S05 | Two simultaneous overlapping POSTs: one commits; one gets 409; no double acceptance |
 | S3-S06 | Geometry shrink with 2 out-of-distance Surveys: 409 with sorted `surveyIds`; geometry/version remain unchanged |
 | S3-S07 | Concurrent Survey insert vs Site shrink: final committed state always respects 50m; no deadlock |
-| S3-S08 | Reference archive imported as EPSG:32647 → 4326, with correct location and spatial index |
+| S3-S08 | Supplied extracted SHP/SHX/DBF imported as EPSG:32647 → 4326, with correct location and spatial index; ZIP-specific behavior is not claimed |
 | S3-S09 | Reference zoom 10 one-province bbox: real HTTP timing <=300 ms and payload <=500 KB, documented |
 | S3-S10 | Reference zoom >=14 returns original geometry, malformed bbox/zoom rejected |
 
@@ -153,14 +154,14 @@ Keep Drizzle-first policy (ADR-0003). Parameterized PostGIS `sql` expressions ar
 
 ### 10. Definition of done
 
-- [ ] All four Step 3 Senior requirements have real tests, not only design notes.
-- [ ] API and import agree on `>1 m²` overlap policy; concurrent writes cannot bypass it.
-- [ ] `SURVEYS_OUTSIDE` exposes correct Survey IDs without precision loss.
-- [ ] Site–Survey races preserve the 50m invariant and version/locking rules.
-- [ ] UTM reference data is ingested correctly with a dedicated indexed table and re-runnable process.
-- [ ] `/reference.geojson` returns zoom-dependent GeoJSON and meets the **measured** zoom-10 targets.
-- [ ] Original Step 1–6 contracts and regressions still pass, no unrelated features or destructive test-data operations.
-- [ ] `DESIGN.md` explains concurrency, `README.md` contains real benchmark conditions/results, and accepted work is committed as `step-3:`.
+- [x] All four Step 3 Senior requirements have real tests, not only design notes.
+- [x] API and import agree on `>1 m²` overlap policy; concurrent writes cannot bypass it.
+- [x] `SURVEYS_OUTSIDE` exposes correct Survey IDs without precision loss.
+- [x] Site–Survey races preserve the 50m invariant and version/locking rules.
+- [x] UTM reference data is ingested correctly with a dedicated indexed table and re-runnable process (verified on the supplied extracted SHP/SHX/DBF components; ZIP archive not supplied).
+- [x] `/reference.geojson` returns zoom-dependent GeoJSON and meets the **measured** zoom-10 targets for the full Province 82 Phang Nga bbox `97.9,8.45,98.95,9.1`: 462,901 B and 297.443 ms cold, 199.710 ms warm p50 / 211.351 ms max, 3,254 source features represented without truncation. The cold run has 2.557 ms headroom and OS cache was not cleared; see README for conditions.
+- [x] Original Step 1–6 contracts and regressions still pass, no unrelated features or destructive test-data operations.
+- [ ] `DESIGN.md` explains concurrency, `README.md` contains current benchmark conditions/results, and accepted work is committed as `step-3:`.
 
 ---
 
@@ -316,7 +317,7 @@ Do not add an unauthenticated Survey-points endpoint. Any newly added API must p
 ## Combined delivery and verification policy
 
 1. Confirm implementation branch and current worktree, verify the baseline tests and existing specs before editing. Do not overwrite unrelated changes.
-2. Apply Step 3 changes in small `step-3:` commits: atomic overlap/check-write protection, offending Survey IDs, race tests, separate reference ingestion, reference endpoint and real performance measurements. The reference archive must be available before claiming acceptance for that portion.
+2. Apply Step 3 changes in small `step-3:` commits: atomic overlap/check-write protection, offending Survey IDs, race tests, separate reference ingestion, reference endpoint and real performance measurements. The supplied extracted shapefile components must be available before claiming acceptance for that portion; ZIP-specific import remains unverified because no ZIP was supplied.
 3. Apply Step 6 changes in separate `step-6:` commits: layer list, protected Survey zoom behavior, second basemap, URL hydration/history support, accessibility and E2E tests.
 4. Preserve the original Step 1–6 acceptance contracts, the Step 9 Caddy gateway and all RBAC/data-privacy boundaries. Do not implement Step 7/8 along the way.
 5. Run Backend unit/integration tests against **disposable PostGIS**, frontend lint/typecheck/build/unit tests and isolated Playwright E2E. Report commands and actual outcomes; unexecuted tests and benchmarks are not passing evidence.

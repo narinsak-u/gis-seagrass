@@ -121,6 +121,7 @@ integration('POST /sites rejects shared interior over one square meter only', as
 
   for (const area of [0.99, 1]) {
     const accepted = await createSite(overlapFeature(`OVERLAP-OK-${area}-${postToken}`, area, area === 0.99 ? 10 : 20));
+    expect(accepted.response.status).toBe(201);
   }
 
   const rejected = await createSite(overlapFeature(`OVERLAP-NO-${postToken}`, 1.01, 40));

@@ -10,7 +10,7 @@ export class ReferenceGeoJsonController {
   constructor(@Inject(REFERENCE_GEOJSON_REPOSITORY) private readonly repository: ReferenceGeoJsonRepository) {}
 
   @Get()
-  @ApiOperation({ description: 'Returns WGS84 reference polygons intersecting bbox. Zoom 0–13 receives topology-preserving metric simplification; zoom 14–24 receives stored full-detail geometry.' })
+  @ApiOperation({ description: 'Returns WGS84 reference polygons intersecting bbox. Zoom 0–11 applies topology-preserving simplification dissolved by density and 0.05° spatial cell without dropping features; zoom 12–13 applies per-feature metric topology-preserving simplification; zoom 14–24 returns stored full-detail geometry.' })
   @ApiQuery({ name: 'bbox', required: true, type: String, description: 'minLon,minLat,maxLon,maxLat in WGS84' })
   @ApiQuery({ name: 'zoom', required: true, type: Number, description: 'Integer zoom from 0–24' })
   @ApiResponse({ status: 200, description: 'GeoJSON FeatureCollection of intersecting reference features', schema: { type: 'object', properties: { type: { type: 'string', enum: ['FeatureCollection'] }, features: { type: 'array', items: { type: 'object' } } } } })
@@ -25,11 +25,11 @@ export class ReferenceGeoJsonController {
     const rows = await this.repository.withinBbox(bbox, zoom);
     return {
       type: 'FeatureCollection' as const,
-      features: rows.map(({ sourceRow, sourceFile, density, geometry }) => ({
+      features: rows.map(({ id, sourceFile, density, featureCount, geometry }) => ({
         type: 'Feature' as const,
-        id: sourceRow,
+        id,
         geometry,
-        properties: { sourceFile, density },
+        properties: featureCount === undefined ? { sourceFile, density } : { sourceFile, density, featureCount },
       })),
     };
   }
