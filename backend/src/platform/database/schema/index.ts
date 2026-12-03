@@ -4,6 +4,9 @@ import { sql } from 'drizzle-orm';
 const multipolygon = customType<{ data: string; driverData: string }>({
   dataType: () => 'geometry(MultiPolygon,4326)',
 });
+const multipolygonUtm = customType<{ data: string; driverData: string }>({
+  dataType: () => 'geometry(MultiPolygon,32647)',
+});
 const point = customType<{ data: string; driverData: string }>({
   dataType: () => 'geometry(Point,4326)',
 });
@@ -16,6 +19,7 @@ export const referenceFeatures = pgTable('reference_features', {
   sourceFile: text('source_file').notNull(),
   density: text('density').notNull(),
   geom: multipolygon('geom').notNull(),
+  geomUtm: multipolygonUtm('geom_utm').notNull().generatedAlwaysAs(sql`ST_Transform(geom, 32647)`),
 }, (table) => [index('idx_reference_features_geom').using('gist', table.geom)]);
 
 export const users = pgTable('users', {

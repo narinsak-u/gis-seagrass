@@ -35,22 +35,27 @@ integration('imports supplied UTM polygons with stable provenance and WGS84 geom
   try {
     const first = await runReferenceImport();
     expect(first).toStrictEqual({ inserted: 20000, skipped_existing: 0, rejected: 0 });
-    const feature = await pool!.query<{ source_row: number; density: string; srid: number; longitude: number; latitude: number; first_longitude: number; first_latitude: number }>(
-      `SELECT source_row, density, ST_SRID(geom) AS srid, ST_X(ST_PointOnSurface(geom)) AS longitude,
-              ST_Y(ST_PointOnSurface(geom)) AS latitude,
+    const feature = await pool!.query<{ source_row: number; density: string; srid: number; projected_srid: number; longitude: number; latitude: number; first_longitude: number; first_latitude: number; first_easting: number; first_northing: number }>(
+      `SELECT source_row, density, ST_SRID(geom) AS srid, ST_SRID(geom_utm) AS projected_srid,
+              ST_X(ST_PointOnSurface(geom)) AS longitude, ST_Y(ST_PointOnSurface(geom)) AS latitude,
               ST_X(ST_PointN(ST_ExteriorRing(ST_GeometryN(geom, 1)), 1)) AS first_longitude,
-              ST_Y(ST_PointN(ST_ExteriorRing(ST_GeometryN(geom, 1)), 1)) AS first_latitude
+              ST_Y(ST_PointN(ST_ExteriorRing(ST_GeometryN(geom, 1)), 1)) AS first_latitude,
+              ST_X(ST_PointN(ST_ExteriorRing(ST_GeometryN(geom_utm, 1)), 1)) AS first_easting,
+              ST_Y(ST_PointN(ST_ExteriorRing(ST_GeometryN(geom_utm, 1)), 1)) AS first_northing
          FROM reference_features WHERE source_row = 1`,
     );
     expect(feature.rows).toHaveLength(1);
     expect(feature.rows[0].density).toBeTruthy();
     expect(feature.rows[0].srid).toBe(4326);
+    expect(feature.rows[0].projected_srid).toBe(32647);
     expect(feature.rows[0].longitude).toBeGreaterThan(90);
     expect(feature.rows[0].longitude).toBeLessThan(110);
     expect(feature.rows[0].latitude).toBeGreaterThan(0);
     expect(feature.rows[0].latitude).toBeLessThan(30);
     expect(feature.rows[0].first_longitude).toBeCloseTo(99.69486074, 6);
     expect(feature.rows[0].first_latitude).toBeCloseTo(7.15519904, 6);
+    expect(feature.rows[0].first_easting).toBeCloseTo(576724.28, 2);
+    expect(feature.rows[0].first_northing).toBeCloseTo(790963.59, 2);
     const index = await pool!.query(
       "SELECT indexname FROM pg_indexes WHERE tablename = 'reference_features' AND indexdef ILIKE '%USING gist%'",
     );
