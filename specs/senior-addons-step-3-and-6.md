@@ -1,7 +1,6 @@
 # GIS Seagrass — Senior Add-ons Implementation Specification (Steps 3 & 6)
 
-**Status:** Draft — not implemented or verified  
-**Status:** Implemented and locally verified on disposable PostGIS and isolated Playwright; accepted-work commits pending (supplied input is extracted SHP/SHX/DBF, not ZIP/PRJ)
+**Status:** Implemented and locally verified; Step 3 and Step 6 changes committed separately (supplied input is extracted SHP/SHX/DBF, not ZIP/PRJ)
 **Repository basis:** `narinsak-u/gis-seagrass`, `main` at `9ee31757789d1a63a83a69c9c1e656ebf97ed883` (read-only review)  
 **Scope:** Step 3 spatial/API/import enhancements and Step 6 map experience enhancements; no Step 7 or Step 8 feature work  
 **Commit prefixes:** `step-3:` for Step 3 changes; `step-6:` for Step 6 changes (keep independent commits)
@@ -161,7 +160,7 @@ Keep Drizzle-first policy (ADR-0003). Parameterized PostGIS `sql` expressions ar
 - [x] UTM reference data is ingested correctly with a dedicated indexed table and re-runnable process (verified on the supplied extracted SHP/SHX/DBF components; ZIP archive not supplied).
 - [x] `/reference.geojson` returns zoom-dependent GeoJSON and meets the **measured** zoom-10 targets for the full Province 82 Phang Nga bbox `97.9,8.45,98.95,9.1`: 462,901 B and 297.443 ms cold, 199.710 ms warm p50 / 211.351 ms max, 3,254 source features represented without truncation. The cold run has 2.557 ms headroom and OS cache was not cleared; see README for conditions.
 - [x] Original Step 1–6 contracts and regressions still pass, no unrelated features or destructive test-data operations.
-- [ ] `DESIGN.md` explains concurrency, `README.md` contains current benchmark conditions/results, and accepted work is committed as `step-3:`.
+- [x] `DESIGN.md` explains concurrency, `README.md` contains current benchmark conditions/results, and accepted work is committed as `step-3:`.
 
 ---
 
@@ -304,13 +303,13 @@ Do not add an unauthenticated Survey-points endpoint. Any newly added API must p
 
 ### 10. Definition of done
 
-- [ ] Layers are controllable through accessible layer list, with correct zoom>=12 OR Site-selected Survey visibility.
-- [ ] Survey data remains role-protected and correctly scoped; no misleading claim of complete history.
-- [ ] At least two functional, attributed basemap styles can be selected without losing GIS overlays.
-- [ ] Shareable links restore selected Site and province and survive refresh/Back/Forward without URL-update loops.
-- [ ] Existing Step 6 viewport-only geometry, synchronized table, auth, loading/errors and mobile accessibility continue working.
-- [ ] Frontend unit/Playwright and any added backend PostGIS integration tests pass; docs reflect implementation.
-- [ ] Only verified work committed with `step-6:`; do not start Step 7/8 automatically.
+- [x] Layers are controllable through accessible layer list, with correct zoom>=12 OR Site-selected Survey visibility.
+- [x] Survey data remains role-protected and correctly scoped; no misleading claim of complete history.
+- [x] At least two functional, attributed basemap styles can be selected without losing GIS overlays.
+- [x] Shareable links restore selected Site and province and survive refresh/Back/Forward without URL-update loops.
+- [x] Existing Step 6 viewport-only geometry, synchronized table, auth, loading/errors and mobile accessibility continue working.
+- [x] Frontend unit/Playwright and any added backend PostGIS integration tests pass; docs reflect implementation.
+- [x] Only verified work committed with `step-6:`; do not start Step 7/8 automatically.
 
 ---
 

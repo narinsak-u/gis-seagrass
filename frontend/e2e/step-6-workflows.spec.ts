@@ -497,7 +497,7 @@ test("map layer checkboxes work by keyboard on mobile", async ({ page }) => {
   await expect(sites).not.toBeChecked();
 });
 
-test("basemap selector switches real OpenFreeMap styles and restores map overlays", async ({ page }) => {
+test("basemap switching retains camera, layers, selected-Site interaction, and attribution", async ({ page }) => {
   const libertyStyle = page.waitForResponse((response) =>
     new URL(response.url()).pathname.endsWith("/styles/liberty"),
   );
@@ -519,7 +519,8 @@ test("basemap selector switches real OpenFreeMap styles and restores map overlay
   );
   await selector.selectOption("bright");
   await brightStyle;
-  await expect(provinces).not.toBeChecked();
+  await expect(basemap.getByRole("link", { name: "OpenFreeMap" })).toBeVisible();
+  await expect(basemap.getByRole("link", { name: "© OpenStreetMap contributors (ODbL)" })).toBeVisible();
   await clickSitePolygon(page, feature);
   await expect(page.getByRole("region", { name: "Site detail" })).toHaveCount(1);
 
@@ -528,8 +529,56 @@ test("basemap selector switches real OpenFreeMap styles and restores map overlay
   );
   await selector.selectOption("liberty");
   await libertyAgain;
-  await expect(provinces).not.toBeChecked();
+  await expect(basemap.getByRole("link", { name: "OpenFreeMap" })).toBeVisible();
+  await expect(basemap.getByRole("link", { name: "© OpenStreetMap contributors (ODbL)" })).toBeVisible();
+  await clickSitePolygon(page, feature);
   await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
+});
+
+test("Survey point popup remains interactive without duplicates after basemap switch", async ({ page }) => {
+  await page.route("**/api/surveys.geojson?*", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        type: "FeatureCollection",
+        features: [{
+          type: "Feature",
+          id: "popup-after-switch",
+          geometry: { type: "Point", coordinates: [98.85, 8.05] },
+          properties: { id: "popup-after-switch" },
+        }],
+      }),
+    });
+  });
+  await openWorkspace(page);
+  await signIn(page, "viewer");
+  const zoomIn = page.getByRole("button", { name: "Zoom in" });
+  for (let i = 0; i < 5; i += 1) {
+    const settled = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+    );
+    await zoomIn.click();
+    await settled;
+  }
+  await expect(page.locator('[data-layer="survey-point"]')).toContainText("1 plotted", { timeout: 10_000 });
+  const brightStyle = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/styles/bright"),
+  );
+  await page.getByRole("combobox", { name: "Basemap" }).selectOption("bright");
+  await brightStyle;
+  const canvas = page.getByRole("region", { name: "Seagrass sites interactive map" }).locator("canvas");
+  const bounds = await canvas.boundingBox();
+  expect(bounds).not.toBeNull();
+  const cx = bounds!.x + bounds!.width / 2;
+  const cy = bounds!.y + bounds!.height / 2;
+  await expect.poll(async () => {
+    await page.mouse.move(cx, cy);
+    return canvas.evaluate((element) => (element as HTMLCanvasElement).style.cursor);
+  }, { timeout: 15_000 }).toBe("pointer");
+  await page.mouse.click(cx, cy);
+  await expect(page.locator(".maplibregl-popup")).toHaveCount(1);
+  await expect(page.locator(".maplibregl-popup")).toContainText("98.8500, 8.0500");
 });
 
 test("failed basemap switch returns to last working style", async ({ page }) => {
@@ -690,3 +739,277 @@ test("viewport Survey points clear on sign-out despite an in-flight response", a
   await afterLogout;
   expect(requestCount).toBe(2);
 });
+
+test("Sites toggle hides real MapLibre polygons, selected-Site Survey points render below zoom 12, and 401 clears viewport points", async ({ page }) => {
+  test.setTimeout(90_000);
+  const viewportSurveyRequests: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/api/surveys.geojson")) {
+      viewportSurveyRequests.push(request.url());
+    }
+  });
+  const { collection } = await openWorkspace(page);
+  const target = collection.features.find((feature: { properties: { code: string } }) =>
+    feature.properties.code === siteCode,
+  );
+  expect(target).toBeTruthy();
+  const [surveyLon, surveyLat] = polygonCenter(target);
+  await page.route(`**/api/sites/${siteCode}/surveys?*`, (route) => route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      items: [{
+        id: "selected-site-survey-point",
+        lon: surveyLon,
+        lat: surveyLat,
+        surveyed_on: "2026-11-23",
+        cover_percent: 63,
+        species: ["TH"],
+        note: null,
+        created_by: null,
+      }],
+      total: 1,
+      page: 1,
+    }),
+  }));
+  await expect.poll(() => sitePolygonIsInteractive(page, target), { timeout: 15_000 }).toBe(true);
+  const layers = page.getByRole("group", { name: "Map layers" });
+  const sitesCheckbox = layers.getByRole("checkbox", { name: "Sites" });
+  await sitesCheckbox.uncheck();
+  await expect.poll(() => sitePolygonIsInteractive(page, target), { timeout: 15_000 }).toBe(false);
+  await sitesCheckbox.check();
+  await expect.poll(() => sitePolygonIsInteractive(page, target), { timeout: 15_000 }).toBe(true);
+
+  await signIn(page, "viewer");
+  await clickSitePolygon(page, target);
+  const pointLegend = page.locator('[data-layer="survey-point"]');
+  await expect(pointLegend).toContainText("1 plotted", { timeout: 15_000 });
+  expect(viewportSurveyRequests).toEqual([]);
+  const { canvas, x: pointX, y: pointY } = await siteCanvasPoint(page, target);
+  await expect.poll(async () => {
+    await page.mouse.move(pointX, pointY);
+    return canvas.evaluate((element) => (element as HTMLCanvasElement).style.cursor);
+  }, { timeout: 15_000 }).toBe("pointer");
+  await page.mouse.click(pointX, pointY);
+  await expect(page.locator(".maplibregl-popup")).toContainText(`${surveyLon.toFixed(4)}, ${surveyLat.toFixed(4)}`);
+  await expect(page.locator(".maplibregl-popup")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Close site detail" }).click();
+  let viewportCall = 0;
+  await page.route("**/api/surveys.geojson?*", async (route) => {
+    viewportCall += 1;
+    if (viewportCall === 1) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          type: "FeatureCollection",
+          features: [{
+            type: "Feature",
+            id: "vp-auth-1",
+            geometry: { type: "Point", coordinates: [98.85, 8.05] },
+            properties: { id: "vp-auth-1" },
+          }],
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Session expired", details: {} } }),
+    });
+  });
+
+  const zoomIn = page.getByRole("button", { name: "Zoom in" });
+  for (let i = 0; i < 5; i += 1) {
+    const settled = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+    );
+    await zoomIn.click();
+    await settled;
+  }
+  await expect(pointLegend).toContainText("1 plotted", { timeout: 10_000 });
+  const nextSettled = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+  );
+  await zoomIn.click();
+  await nextSettled;
+  await expect(page.getByTestId("auth-identity")).toHaveCount(0, { timeout: 10_000 });
+  await expect(pointLegend).toContainText("Selected site");
+});
+
+test("direct URL for a Site outside the initial viewport fetches by code and fits its geometry", async ({ page }) => {
+  await page.route("https://tiles.openfreemap.org/styles/liberty", (route) =>
+    route.fulfill({ contentType: "application/json", body: JSON.stringify({ version: 8, sources: {}, layers: [] }) }),
+  );
+  const unboundedRequests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/api/sites.geojson") && !url.searchParams.has("bbox")) {
+      unboundedRequests.push(request.url());
+    }
+  });
+  const initialViewportResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/api/sites.geojson"),
+  );
+  const detailResponse = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/api/sites/PNA-004"),
+  );
+  const fittedViewport = page.waitForResponse(async (response) => {
+    const url = new URL(response.url());
+    if (!url.pathname.endsWith("/api/sites.geojson") || url.searchParams.get("province") !== "82") {
+      return false;
+    }
+    const body = await response.json().catch(() => null);
+    return Boolean(body?.features?.some((f: { properties: { code: string } }) => f.properties.code === "PNA-004"));
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/?site=PNA-004&province=82");
+  const initialResponse = await initialViewportResponse;
+  expect(initialResponse.ok()).toBeTruthy();
+  const initialUrl = new URL(initialResponse.url());
+  const initialBbox = initialUrl.searchParams.get("bbox")!.split(",").map(Number);
+  const initialCollection = await initialResponse.json();
+  expect(initialCollection.features.some((f: { properties: { code: string } }) => f.properties.code === "PNA-004")).toBe(false);
+  const detail = await detailResponse;
+  expect(detail.ok()).toBeTruthy();
+  const site = await detail.json();
+  const positions: number[][] = [];
+  const collectPositions = (value: unknown) => {
+    if (!Array.isArray(value)) return;
+    if (value.length >= 2 && typeof value[0] === "number" && typeof value[1] === "number") {
+      positions.push(value as number[]);
+      return;
+    }
+    value.forEach(collectPositions);
+  };
+  collectPositions(site.geometry.coordinates);
+  expect(positions.length).toBeGreaterThan(0);
+  const siteBounds = [
+    Math.min(...positions.map(([lon]) => lon)),
+    Math.min(...positions.map(([, lat]) => lat)),
+    Math.max(...positions.map(([lon]) => lon)),
+    Math.max(...positions.map(([, lat]) => lat)),
+  ];
+  expect(siteBounds[2] < initialBbox[0] || siteBounds[0] > initialBbox[2] ||
+    siteBounds[3] < initialBbox[1] || siteBounds[1] > initialBbox[3]).toBe(true);
+  expect((await fittedViewport).ok()).toBeTruthy();
+  await expect(page.getByLabel("Province", { exact: true })).toHaveValue("82");
+  await expect(page.getByRole("region", { name: "Site detail" })).toContainText("PNA-004");
+  expect(unboundedRequests).toEqual([]);
+});
+
+test("map and table show initial loading, empty results, and recover from viewport errors", async ({ page }) => {
+  const { promise: requestStarted, resolve: notifyRequest } = Promise.withResolvers<void>();
+  const { promise: responseGate, resolve: releaseResponse } = Promise.withResolvers<void>();
+  let attempts = 0;
+  await page.route("**/api/sites.geojson?*", async (route) => {
+    attempts += 1;
+    if (attempts === 1) {
+      notifyRequest();
+      await responseGate;
+      await route.fulfill({ status: 503, body: "Temporary failure" });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/geo+json",
+      body: JSON.stringify({ type: "FeatureCollection", features: [] }),
+    });
+  });
+  await page.goto("/");
+  await requestStarted;
+  await expect(page.getByRole("status").filter({ hasText: "Loading active sites in view…" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Loading active sites in map view…" })).toBeVisible();
+  releaseResponse();
+  await expect(page.getByRole("alert").filter({ hasText: "Unable to load sites for this area" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Unable to load sites for this map view" })).toBeVisible();
+  await page.getByRole("button", { name: "Retry request" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "No active sites in this view" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "No active sites in this map view" })).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+test("Site detail and Survey history show loading, recoverable errors, and explicit no-history state", async ({ page }) => {
+  const detailStarted = Promise.withResolvers<void>();
+  const detailGate = Promise.withResolvers<void>();
+  const historyStarted = Promise.withResolvers<void>();
+  const historyGate = Promise.withResolvers<void>();
+  let detailAttempts = 0;
+  let historyAttempts = 0;
+  await openWorkspace(page);
+  await signIn(page, "viewer");
+  await page.route(`**/api/sites/${siteCode}`, async (route) => {
+    detailAttempts += 1;
+    if (detailAttempts === 1) {
+      detailStarted.resolve();
+      await detailGate.promise;
+      await route.fulfill({ status: 503, body: "Temporary failure" });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route(`**/api/sites/${siteCode}/surveys?*`, async (route) => {
+    historyAttempts += 1;
+    if (historyAttempts === 1) {
+      historyStarted.resolve();
+      await historyGate.promise;
+      await route.fulfill({ status: 503, body: "Temporary failure" });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ items: [], total: 0, page: 1 }),
+    });
+  });
+  await page.getByRole("searchbox", { name: "Search sites" }).fill(siteCode);
+  await page.getByRole("button", { name: new RegExp(`Select site ${siteCode}`) }).click();
+  await Promise.all([detailStarted.promise, historyStarted.promise]);
+  const detailPanel = page.getByRole("region", { name: "Site detail" });
+  const history = page.getByTestId("survey-history-section");
+  await expect(detailPanel.getByRole("status").filter({ hasText: "Loading site details…" })).toBeVisible();
+  detailGate.resolve();
+  await expect(detailPanel.getByRole("alert").filter({ hasText: "Unable to load site detail" })).toBeVisible();
+  await detailPanel.getByRole("button", { name: "Retry" }).click();
+  await expect(detailPanel.getByRole("alert").filter({ hasText: "Unable to load site detail" })).toHaveCount(0);
+  await expect(history.getByTestId("survey-history-loading")).toBeVisible();
+  historyGate.resolve();
+  await expect(history.getByTestId("survey-history-error")).toBeVisible();
+  await history.getByRole("button", { name: "Retry" }).click();
+  await expect(history.getByTestId("survey-history-empty")).toContainText("No surveys recorded for this site yet");
+  expect(detailAttempts).toBe(2);
+  expect(historyAttempts).toBe(2);
+});
+
+test("375px map, detail, and sign-in views never overflow the page horizontally", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await openWorkspace(page);
+  const expectNoHorizontalOverflow = async () => {
+    await expect.poll(() => page.evaluate(() => ({
+      document: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+      viewport: window.innerWidth,
+    }))).toEqual({ document: 375, body: 375, viewport: 375 });
+  };
+  await expectNoHorizontalOverflow();
+  await page.getByRole("searchbox", { name: "Search sites" }).fill(siteCode);
+  await page.getByRole("button", { name: new RegExp(`Select site ${siteCode}`) }).click();
+  await expect(page.getByRole("region", { name: "Site detail" })).toBeVisible();
+  await expectNoHorizontalOverflow();
+  await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expectNoHorizontalOverflow();
+  for (const control of [
+    page.getByRole("button", { name: "Zoom in" }),
+    page.getByRole("button", { name: "Zoom out" }),
+    page.getByRole("combobox", { name: "Basemap" }),
+  ]) {
+    const bounds = await control.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(375);
+  }
+});
+

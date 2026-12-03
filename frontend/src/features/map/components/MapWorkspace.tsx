@@ -23,7 +23,11 @@ import {
   type ViewportSitesState,
 } from "@/src/features/sites/viewport";
 import type { SurveyPointFeatureCollection } from "@/src/features/surveys/types";
-import { fetchSurveyViewport, shouldFetchSurveyViewport } from "@/src/features/surveys/viewport-api";
+import {
+  fetchSurveyViewport,
+  resolveVisibleSurveyPoints,
+  shouldFetchSurveyViewport,
+} from "@/src/features/surveys/viewport-api";
 import { isAuthorizedSurveyRole } from "@/src/features/surveys/types";
 
 import { AppHeader } from "@/src/features/shared/components/AppHeader";
@@ -48,6 +52,7 @@ export interface MapWorkspaceProps {
   surveyToken?: string | null;
   surveyRole?: string | null;
   surveySessionEpoch?: number;
+  onSurveyUnauthorized?: (message: string, token: string, expectedEpoch: number) => void;
   /** Whether a map click should place a Survey point draft. */
   surveyPointPlacementEnabled?: boolean;
   /** Receives coordinates selected while placing a Survey point. */
@@ -80,6 +85,7 @@ export function MapWorkspace({
   surveyToken = null,
   surveyRole = null,
   surveySessionEpoch = 0,
+  onSurveyUnauthorized,
   surveyPoints = null,
   surveyPointPlacementEnabled = false,
   onSurveyPointPlace,
@@ -103,6 +109,8 @@ export function MapWorkspace({
   const onViewportStateChangeRef = useRef(onViewportStateChange);
   const onViewportBoundsChangeRef = useRef(onViewportBoundsChange);
   const onProvincesChangeRef = useRef(onProvincesChange);
+  const onSurveyUnauthorizedRef = useRef(onSurveyUnauthorized);
+  onSurveyUnauthorizedRef.current = onSurveyUnauthorized;
   const handledRetrySignalRef = useRef(retrySignal);
   const viewportDebouncerRef = useRef<ReturnType<typeof createViewportDebouncer> | null>(null);
   if (!viewportDebouncerRef.current) {
@@ -127,8 +135,25 @@ export function MapWorkspace({
   });
   const surveyViewportQuery = useQuery({
     queryKey: ["surveys", "viewport", surveySessionEpoch, bboxString],
-    queryFn: ({ signal }) => fetchSurveyViewport({ bbox: bboxString!, token: surveyToken!, signal }),
+    queryFn: async ({ signal }) => {
+      const requestToken = surveyToken!;
+      const expectedEpoch = surveySessionEpoch;
+      try {
+        return await fetchSurveyViewport({ bbox: bboxString!, token: requestToken, signal });
+      } catch (error) {
+        if (error instanceof ApiClientError && error.status === 401) {
+          onSurveyUnauthorizedRef.current?.(error.message, requestToken, expectedEpoch);
+        }
+        throw error;
+      }
+    },
     enabled: surveyEligible,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiClientError && (error.status === 401 || error.status === 403)) {
+        return false;
+      }
+      return failureCount < 1;
+    },
   });
   useEffect(() => {
     if (!surveyToken || !isAuthorizedSurveyRole(surveyRole)) {
@@ -140,11 +165,14 @@ export function MapWorkspace({
     if (!surveyEligible) void queryClient.cancelQueries({ queryKey: ["surveys", "viewport"] });
   }, [surveyEligible, queryClient]);
   const authorized = Boolean(surveyToken && isAuthorizedSurveyRole(surveyRole));
-  const visibleSurveyPoints = authorized && selectedSiteCode
-    ? surveyPoints?.features.every((feature) => feature.properties.siteCode === selectedSiteCode)
-      ? surveyPoints
-      : null
-    : authorized && surveyEligible ? surveyViewportQuery.data ?? null : null;
+  const visibleSurveyPoints = resolveVisibleSurveyPoints({
+    authorized,
+    selectedSiteCode,
+    selectedSitePoints: surveyPoints,
+    viewportEligible: surveyEligible,
+    viewportPoints: surveyViewportQuery.data,
+    viewportIsError: surveyViewportQuery.isError,
+  });
   const provincesQuery = useQuery({
     ...provinceViewportQueryOptions(bboxString ?? ""),
     enabled: bboxString !== null && !viewportPending,
@@ -337,7 +365,9 @@ export function MapWorkspace({
             provinceState={provincesState}
             siteCount={siteCount}
             provinceCount={provinceCount}
-            surveyPointCount={visibleSurveyPoints?.features.length ?? 0}
+            surveyPointCount={
+              layerVisibility.surveys ? (visibleSurveyPoints?.features.length ?? 0) : 0
+            }
             basemapNotice={basemapNotice}
             onRetrySites={handleRetry}
             onResetView={handleResetView}

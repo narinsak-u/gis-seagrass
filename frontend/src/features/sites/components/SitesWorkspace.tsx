@@ -569,6 +569,7 @@ export function SitesWorkspace({
       surveyToken={token}
       surveyRole={user?.role}
       surveySessionEpoch={sessionEpoch}
+      onSurveyUnauthorized={handleUnauthorized}
       surveyPointPlacementEnabled={surveyPointPlacementActive}
       onSurveyPointPlace={handleSurveyPointPlace}
       onSelectSite={handleSelectPolygon}

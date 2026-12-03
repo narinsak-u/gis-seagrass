@@ -55,3 +55,30 @@ export function shouldFetchSurveyViewport({
 }): boolean {
   return enabled && isAuthorizedSurveyRole(role) && !selectedSiteCode && zoom >= 12;
 }
+
+export function resolveVisibleSurveyPoints({
+  authorized,
+  selectedSiteCode,
+  selectedSitePoints,
+  viewportEligible,
+  viewportPoints,
+  viewportIsError,
+}: {
+  authorized: boolean;
+  selectedSiteCode: string | null;
+  selectedSitePoints: SurveyPointFeatureCollection | null;
+  viewportEligible: boolean;
+  viewportPoints: SurveyPointFeatureCollection | null | undefined;
+  viewportIsError: boolean;
+}): SurveyPointFeatureCollection | null {
+  if (!authorized) return null;
+  if (selectedSiteCode) {
+    return selectedSitePoints?.features.every(
+      (feature) => feature.properties.siteCode === selectedSiteCode,
+    )
+      ? selectedSitePoints
+      : null;
+  }
+  if (!viewportEligible || viewportIsError) return null;
+  return viewportPoints ?? null;
+}

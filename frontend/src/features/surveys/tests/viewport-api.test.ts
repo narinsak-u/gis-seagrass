@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { apiRequest } from "@/src/lib/api";
-import { fetchSurveyViewport, shouldFetchSurveyViewport } from "../viewport-api";
+import {
+  fetchSurveyViewport,
+  resolveVisibleSurveyPoints,
+  shouldFetchSurveyViewport,
+} from "../viewport-api";
 
 vi.mock("@/src/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/src/lib/api")>()),
@@ -44,5 +48,61 @@ describe("Survey viewport response", () => {
     });
     await expect(fetchSurveyViewport({ bbox: "100,10,101,11", token: "token" }))
       .resolves.toStrictEqual({ type: "FeatureCollection", features: [feature] });
+  });
+});
+
+describe("Visible Survey points resolution", () => {
+  const selectedPoints = {
+    type: "FeatureCollection" as const,
+    features: [{
+      type: "Feature" as const,
+      id: "1",
+      geometry: { type: "Point" as const, coordinates: [100.15, 10.15] as [number, number] },
+      properties: { id: "1", siteCode: "TRG-001" },
+    }],
+  };
+  const viewportPoints = {
+    type: "FeatureCollection" as const,
+    features: [{
+      type: "Feature" as const,
+      id: "2",
+      geometry: { type: "Point" as const, coordinates: [100.16, 10.16] as [number, number] },
+      properties: { id: "2" },
+    }],
+  };
+
+  it("returns null on unauthorized state or viewport query error and prioritizes selected Site", () => {
+    expect(resolveVisibleSurveyPoints({
+      authorized: false,
+      selectedSiteCode: "TRG-001",
+      selectedSitePoints: selectedPoints,
+      viewportEligible: true,
+      viewportPoints,
+      viewportIsError: false,
+    })).toBeNull();
+    expect(resolveVisibleSurveyPoints({
+      authorized: true,
+      selectedSiteCode: "TRG-001",
+      selectedSitePoints: selectedPoints,
+      viewportEligible: true,
+      viewportPoints,
+      viewportIsError: false,
+    })).toStrictEqual(selectedPoints);
+    expect(resolveVisibleSurveyPoints({
+      authorized: true,
+      selectedSiteCode: null,
+      selectedSitePoints: null,
+      viewportEligible: true,
+      viewportPoints,
+      viewportIsError: true,
+    })).toBeNull();
+    expect(resolveVisibleSurveyPoints({
+      authorized: true,
+      selectedSiteCode: null,
+      selectedSitePoints: null,
+      viewportEligible: true,
+      viewportPoints,
+      viewportIsError: false,
+    })).toStrictEqual(viewportPoints);
   });
 });

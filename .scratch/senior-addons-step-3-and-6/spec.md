@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: implemented and locally verified; Step 3 and Step 6 committed separately
 
 ## Problem Statement
 
@@ -86,5 +86,5 @@ Deliver Step 3 and Step 6 as separately implemented, tested, documented, and com
 ## Further Notes
 
 - Accepted source specification: `specs/senior-addons-step-3-and-6.md`; roadmap and commit policy: `specs/README.md`. This tracker spec synthesizes those requirements and the user's confirmation that the extracted data in `backend/seed-data/` is the supplied input.
-- Current branch at synthesis: `dev`. The accepted source specification itself is untracked; preserve it. The original ZIP is absent. The DBF identifies 20,000 records, but spatial correctness and response performance remain unverified until implementation tests run.
-- Existing design prose says Sites may overlap and must be updated only when the new rule is implemented and verified. A reference feature is distinct from the project's glossary definition of a monitored Site; update the project's domain language when the new concept is introduced in production.
+- At synthesis, the source specification was untracked on `dev`; the ZIP was absent and the DBF identified 20,000 records. The supplied extracted components have since been imported on disposable PostGIS. After storing generated projected geometry, a fresh-clone full-Province request measured 297.443 ms cold and 462,901 bytes; the 300 ms cold target has only 2.557 ms headroom, and ZIP-specific behavior remains unverified.
+- The prior design prose allowed Site overlap; current `DESIGN.md` records the new >1 m² policy. A reference feature remains distinct from a monitored Site in the project glossary.

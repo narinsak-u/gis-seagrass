@@ -129,6 +129,7 @@ The response contains a Bearer access token. Login is limited to 20 attempts per
 | `GET /api/sites/:code` | Public | Site geometry and latest Survey summary |
 | `GET /api/provinces.geojson?bbox=...` | Public | Provinces in a WGS84 map viewport |
 | `GET /api/reference.geojson?bbox=minLon,minLat,maxLon,maxLat&zoom=10` | Public | Reference polygons intersecting a WGS84 viewport |
+| `GET /api/surveys.geojson?bbox=minLon,minLat,maxLon,maxLat` | Viewer, Editor, Admin | Minimal bounded Survey point IDs and WGS84 coordinates (max 1,000) |
 | `GET /api/sites/:code/surveys` | Viewer, Editor, Admin | Paginated Survey history |
 | `POST /api/sites`, `PATCH /api/sites/:code`, `DELETE /api/sites/:code` | Admin | Create, update, or retire a Site |
 | `POST /api/sites/:code/surveys`, `PATCH /api/surveys/:id`, `DELETE /api/surveys/:id` | Admin | Create, update, or delete a Survey |
