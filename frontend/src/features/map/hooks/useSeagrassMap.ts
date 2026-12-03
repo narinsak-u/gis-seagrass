@@ -196,8 +196,11 @@ export function useSeagrassMap({
       if (surveyPointPlacementEnabledRef.current) return;
       const feature = event.features?.[0];
       if (!feature || feature.geometry.type !== "Point") return;
-      const coords = feature.geometry.coordinates as [number, number];
-      if (!Array.isArray(coords) || coords.length < 2) return;
+      const point = latestSurveyPointsRef.current.features.find(
+        (candidate) => candidate.properties.id === feature.properties?.id,
+      );
+      if (!point) return;
+      const coords = point.geometry.coordinates;
 
       surveyPopupRef.current?.remove();
       const popup = new maplibregl.Popup({
