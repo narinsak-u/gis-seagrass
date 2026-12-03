@@ -3,6 +3,8 @@ import type { SiteFeatureCollection } from "../sites/types";
 
 export const OPENFREEMAP_LIBERTY_STYLE_URL =
   "https://tiles.openfreemap.org/styles/liberty";
+export const OPENFREEMAP_BRIGHT_STYLE_URL =
+  "https://tiles.openfreemap.org/styles/bright";
 
 export const DEFAULT_MAP_CENTER: [number, number] = [98.85, 8.05];
 export const DEFAULT_MAP_ZOOM = 7.4;

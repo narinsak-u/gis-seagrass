@@ -27,11 +27,18 @@ interface SeagrassMapLayerData {
   provinces: ProvinceFeatureCollection;
   surveyPoints: SurveyPointFeatureCollection;
   selectedSiteCode: string | null;
+  visibility?: { sites: boolean; provinces: boolean; surveys: boolean };
 }
 
 export function ensureSeagrassMapLayers(
   map: maplibregl.Map,
-  { sites, provinces, surveyPoints, selectedSiteCode }: SeagrassMapLayerData,
+  {
+    sites,
+    provinces,
+    surveyPoints,
+    selectedSiteCode,
+    visibility = { sites: true, provinces: true, surveys: true },
+  }: SeagrassMapLayerData,
 ): void {
   // Add viewport Province boundaries underneath Site polygons so Site fills/clicks remain crisp
   if (!map.getSource(PROVINCE_SOURCE_ID)) {
@@ -172,5 +179,20 @@ export function ensureSeagrassMapLayers(
         "circle-opacity": 0.96,
       },
     });
+  }
+
+  applyLayerVisibility(map, visibility);
+}
+
+export function applyLayerVisibility(
+  map: maplibregl.Map,
+  visibility: { sites: boolean; provinces: boolean; surveys: boolean },
+): void {
+  for (const [enabled, ids] of [
+    [visibility.sites, [SITE_FILL_LAYER_ID, SITE_OUTLINE_LAYER_ID]],
+    [visibility.provinces, [PROVINCE_FILL_LAYER_ID, PROVINCE_CASING_LAYER_ID, PROVINCE_LINE_LAYER_ID]],
+    [visibility.surveys, [SURVEY_POINT_HALO_LAYER_ID, SURVEY_POINT_LAYER_ID]],
+  ] as const) {
+    for (const id of ids) map.setLayoutProperty(id, "visibility", enabled ? "visible" : "none");
   }
 }

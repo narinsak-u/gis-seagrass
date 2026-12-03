@@ -1,13 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { ApplicationError, isRecord } from '../../shared';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { sites } from '../../platform/database';
 import type { SiteWriteTransaction } from '../../site-survey-workflows';
 import type { LockedSite, SiteFeature, SitePatch, SiteSpatial, SiteWriteInput, SiteWriteRepository } from '../application/site-write.repository';
 import { asDrizzleTransaction, type DrizzleTransaction } from '../../site-survey-workflows/infrastructure/drizzle-transaction';
 
+const SITE_GEOMETRY_WRITE_LOCK_KEY = 192837466;
 @Injectable()
 export class DrizzleSiteWriteRepository implements SiteWriteRepository {
+  async lockGeometryWrites(context: SiteWriteTransaction): Promise<void> {
+    await asDrizzleTransaction(context).execute(sql`SELECT pg_advisory_xact_lock(${SITE_GEOMETRY_WRITE_LOCK_KEY})`);
+  }
+
   deriveSpatial(tx: SiteWriteTransaction, source: string) {
     return deriveSiteSpatial(asDrizzleTransaction(tx), source);
   }
@@ -16,6 +21,10 @@ export class DrizzleSiteWriteRepository implements SiteWriteRepository {
     const tx = asDrizzleTransaction(context);
     const source = JSON.stringify(site.geometry);
     const spatial = await deriveSiteSpatial(tx, source);
+    const existing = await tx.select({ id: sites.id }).from(sites).where(eq(sites.code, site.code)).limit(1);
+    if (existing.length) throw new ApplicationError('DUPLICATE_CODE', 'Site code already exists');
+    await assertNoActiveOverlap(tx, source);
+
     try {
       const [row] = await tx
         .insert(sites)
@@ -54,6 +63,8 @@ export class DrizzleSiteWriteRepository implements SiteWriteRepository {
     if (existing.length) return false;
     const source = JSON.stringify(site.geometry);
     const spatial = await deriveSiteSpatial(tx, source);
+
+    await assertNoActiveOverlap(tx, source);
     const inserted = await tx
       .insert(sites)
       .values({
@@ -117,6 +128,10 @@ export class DrizzleSiteWriteRepository implements SiteWriteRepository {
       .from(sites)
       .where(and(eq(sites.id, BigInt(id)), isNull(sites.deletedAt)));
     return row?.within ?? false;
+  }
+
+  assertNoOverlap(context: SiteWriteTransaction, siteId: string, source: string): Promise<void> {
+    return assertNoActiveOverlap(asDrizzleTransaction(context), source, siteId);
   }
 
   async update(context: SiteWriteTransaction, site: LockedSite, patch: SitePatch, actorId: string, spatial?: SiteSpatial): Promise<SiteFeature> {
@@ -188,9 +203,29 @@ function siteGeometryJson() {
 function siteMultiPolygon(source: string) {
   return sql`ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(${source}), 4326))`;
 }
+async function assertNoActiveOverlap(tx: DrizzleTransaction, source: string, excludedSiteId?: string): Promise<void> {
+  const candidate = sql`ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON(${source}), 4326))`;
+  const existing = await tx
+    .select({ id: sites.id })
+    .from(sites)
+    .where(
+      and(
+        isNull(sites.deletedAt),
+        ...(excludedSiteId ? [ne(sites.id, BigInt(excludedSiteId))] : []),
+        sql`${sites.geom} && ${candidate}`,
+        sql`ST_Intersects(${sites.geom}, ${candidate})`,
+        sql`ST_Area(ST_Intersection(${sites.geom}, ${candidate})::geography) > 1`,
+      ),
+    )
+    .limit(1);
+  if (existing.length) {
+    throw new ApplicationError('SITE_OVERLAP', 'Site overlaps an active Site by more than 1 square meter');
+  }
+}
+
 
 function withinSiteDistance(lon: number, lat: number) {
-  return sql<boolean>`ST_DWithin(ST_SetSRID(ST_MakePoint(${lon}, ${lat}), 4326)::geography, ${sites.geom}::geography, 50)`;
+  return sql<boolean>`ST_Distance(ST_SetSRID(ST_MakePoint(${lon}, ${lat}), 4326)::geography, ${sites.geom}::geography) <= 50`;
 }
 
 function feature(code: string, name: string, provinceCode: string, areaRai: string, version: number, geometry: SiteFeature['geometry']): SiteFeature {

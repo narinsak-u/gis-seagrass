@@ -35,7 +35,11 @@ integration('Swagger documents Survey operations, payloads, and error responses'
   const patch = document.paths['/surveys/{id}'].patch;
   const remove = document.paths['/surveys/{id}'].delete;
   const list = document.paths['/sites/{code}/surveys'].get;
+  const viewport = document.paths['/surveys.geojson'].get;
   expect(post && patch && remove && list).toBeTruthy();
+  expect(viewport).toBeTruthy();
+  expect(viewport.security).toStrictEqual([{ 'access-token': [] }]);
+  expect(viewport.description ?? '').toMatch(/viewer, editor, or admin/);
   expect(document.components?.securitySchemes?.['access-token']).toStrictEqual({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' });
   expect(post.security).toStrictEqual([{ 'access-token': [] }]);
   expect(post.description ?? '').toMatch(/admin/);
@@ -203,6 +207,42 @@ integration('GET /sites/:code/surveys returns sorted species without row duplica
   const retired = await request(`/sites/${deletedSiteCode}/surveys`, 'GET', undefined, accessToken('viewer'));
   expect(retired.response.status).toBe(404);
   expect(retired.body.error).toStrictEqual({ code: 'SITE_NOT_FOUND', message: 'Site not found', details: {} });
+});
+integration('GET /surveys.geojson protects bounded minimal WGS84 viewport points', async () => {
+  await resetSurveys();
+  await pool!.query(
+    `INSERT INTO surveys (site_id, geom, surveyed_on, cover_percent, note, created_by)
+     SELECT $1, ST_SetSRID(ST_MakePoint(100.150025, 10.150025), 4326), '2025-01-01', 25, 'private note', $2
+     FROM generate_series(1, 1001)`,
+    [siteId, users.editor],
+  );
+  const path = '/surveys.geojson?bbox=100.14,10.14,100.16,10.16';
+  const response = await request(path, 'GET', undefined, accessToken('viewer'));
+  expect(response.response.status).toBe(200);
+  expect(response.body.type).toBe('FeatureCollection');
+  expect(response.body.limit).toBe(1000);
+  const features = response.body.features as Array<Record<string, unknown>>;
+  expect(features).toHaveLength(1000);
+  expect(Object.keys(features[0]).sort()).toStrictEqual(['geometry', 'id', 'properties', 'type']);
+  expect(features[0].geometry).toStrictEqual({ type: 'Point', coordinates: [100.150025, 10.150025] });
+  expect(features[0].properties).toStrictEqual({ id: features[0].id });
+  for (const role of ['editor', 'admin'] as const) {
+    const allowed = await request(path, 'GET', undefined, accessToken(role));
+    expect(allowed.response.status).toBe(200);
+    expect(allowed.body.features).toHaveLength(1000);
+  }
+  const outside = await request('/surveys.geojson?bbox=101,11,101.1,11.1', 'GET', undefined, accessToken('viewer'));
+  expect(outside.response.status).toBe(200);
+  expect(outside.body.features).toStrictEqual([]);
+  for (const token of [undefined, expiredToken()]) {
+    const denied = await request(path, 'GET', undefined, token);
+    expect(denied.response.status).toBe(401);
+  }
+  for (const bbox of ['100.16,10.14,100.14,10.16', '-181,0,0,1', '0,0,0,1', '0,91,1,92']) {
+    const invalid = await request(`/surveys.geojson?bbox=${bbox}`, 'GET', undefined, accessToken('editor'));
+    expect(invalid.response.status).toBe(400);
+    expect((invalid.body.error as Record<string, unknown>).code).toBe('INVALID_BBOX');
+  }
 });
 
 

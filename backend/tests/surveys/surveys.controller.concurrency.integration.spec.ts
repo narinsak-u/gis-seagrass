@@ -44,6 +44,37 @@ integration('Survey create and Site geometry edit serialize without violating di
   }
 });
 
+integration('Site shrink wins when it acquires the Site row before Survey insert', async () => {
+  await resetSurveys();
+  const coordinator = await pool!.connect();
+  let committed = false;
+  try {
+    await coordinator.query('BEGIN');
+    await coordinator.query('SELECT id FROM sites WHERE code = $1 FOR UPDATE', [siteCode]);
+    const edit = request(`/sites/${siteCode}`, 'PATCH', {
+      version: 1,
+      geometry: { type: 'Polygon', coordinates: [[[100.152,10.152],[100.1522,10.152],[100.1522,10.1522],[100.152,10.1522],[100.152,10.152]]] },
+    }, accessToken('admin'));
+    expect(await waitForSiteLock(), 'Site PATCH should wait for the Site row lock').toBeTruthy();
+    const write = create(await validSurvey());
+    expect(await waitForSiteLock(), 'Survey POST should wait for the Site row lock').toBeTruthy();
+    await coordinator.query('COMMIT');
+    committed = true;
+    const [edited, result] = await Promise.all([edit, write]);
+    expect(edited.response.status).toBe(200);
+    expect(result.response.status).toBe(422);
+    expect((result.body.error as Record<string, unknown>).code).toBe('OUTSIDE_SITE');
+    expect((await pool!.query('SELECT count(*)::int AS count FROM surveys WHERE site_id = $1', [siteId])).rows[0].count).toBe(0);
+  } finally {
+    if (!committed) await coordinator.query('ROLLBACK');
+    await pool!.query(
+      `UPDATE sites SET geom = ST_Multi(ST_GeomFromText('POLYGON((100.15 10.15,100.15005 10.15,100.15005 10.15005,100.15 10.15005,100.15 10.15))',4326)),
+         version = 1 WHERE id = $1`, [siteId],
+    );
+    coordinator.release();
+  }
+});
+
 integration('Survey location PATCH and Site geometry edit cannot commit incompatible positions', async () => {
   await resetSurveys();
   const initial = await create(await validSurvey());

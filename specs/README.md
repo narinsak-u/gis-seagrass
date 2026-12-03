@@ -19,8 +19,9 @@ Before beginning Step 6, the preparatory backend architecture refactors in [`bac
 | `step-7-map-editing.md` | Map interactions and editing | Optional | Implemented and verified |
 | `step-8-dashboard-export.md` | Aggregation, dashboard, exports | Optional | Implemented and locally verified |
 | `step-9-production.md` | Caddy gateway, login throttling, Playwright E2E, path-scoped CI | Optional | Implemented and locally verified |
+| `senior-addons-step-3-and-6.md` | Step 3 overlap/stranded-Survey/UTM reference add-ons; Step 6 layer controls, basemap switching, shareable URLs | Optional (Senior) | Implemented and locally verified; committed separately as Step 3 and Step 6 |
 
-Steps 7 and 8 are implemented and locally verified against their confirmed specs and tickets. Step 9 is implemented and locally verified against its confirmed spec and tickets; GitHub-hosted workflow execution was not observed.
+Steps 7 and 8 are implemented and locally verified against their confirmed specs and tickets. Step 9 is implemented and locally verified against its confirmed spec and tickets; GitHub-hosted workflow execution was not observed. The Senior add-ons for Steps 3 and 6 passed targeted disposable-PostGIS, real-source benchmark, and isolated Playwright checks using the supplied extracted UTM shapefile components in `backend/seed-data/seagrass_large_utm/` (original ZIP/PRJ not supplied). The full-Province cold request measured 297.443 ms against the 300 ms target; Step 3 and Step 6 work committed separately.
 
 ## Repository structure and package management
 

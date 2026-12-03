@@ -1,8 +1,12 @@
+import type { BboxTuple } from '../../sites/presentation/bbox.validation';
+import { requireValidBbox } from '../../sites/presentation/bbox.validation';
+import { SURVEY_VIEWPORT_LIMIT, SURVEY_VIEWPORT_REPOSITORY, type SurveyViewportRepository } from '../application/survey-viewport.repository';
+
 import { BadRequestException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Body, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiExtraModels, ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { ApiErrorEnvelope } from '../../platform/http';
 import { parseSurveyId, parseSurveyInput } from './surveys.validation';
-import { SURVEY_CREATE_BODY_SCHEMA, SURVEY_ERROR_SCHEMA, SURVEY_LIST_SCHEMA, SURVEY_PATCH_BODY_SCHEMA, SURVEY_WRITE_SCHEMA } from './surveys.openapi';
+import { SURVEY_CREATE_BODY_SCHEMA, SURVEY_ERROR_SCHEMA, SURVEY_LIST_SCHEMA, SURVEY_PATCH_BODY_SCHEMA, SURVEY_VIEWPORT_SCHEMA, SURVEY_WRITE_SCHEMA } from './surveys.openapi';
 import { AuthGuard, Roles, type AuthenticatedRequest } from '../../auth/auth.module';
 import { SURVEY_LIST_REPOSITORY, type SurveyListRepository } from '../application/survey-list.repository';
 import { SurveyCommands } from '../application/survey-commands';
@@ -11,12 +15,38 @@ import { SurveyCreateDto, SurveyListQueryDto, SurveyPatchDto } from './surveys.d
 @ApiExtraModels(ApiErrorEnvelope)
 @ApiResponse({ status: 500, description: 'INTERNAL_ERROR', schema: SURVEY_ERROR_SCHEMA })
 @Controller()
+
 export class SurveysController {
   constructor(
     @Inject(SURVEY_LIST_REPOSITORY) private readonly surveyLists: SurveyListRepository,
     private readonly surveyCommands: SurveyCommands,
+    @Inject(SURVEY_VIEWPORT_REPOSITORY) private readonly surveyViewport: SurveyViewportRepository,
   ) {}
 
+  @Get('surveys.geojson')
+  @UseGuards(AuthGuard)
+  @Roles('viewer', 'editor', 'admin')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ description: 'Requires an active viewer, editor, or admin. Returns up to 1,000 Survey point IDs and coordinates within a WGS84 bbox; excludes notes, audit fields, and other Survey data.' })
+  @ApiQuery({ name: 'bbox', required: true, type: String, description: 'minLon,minLat,maxLon,maxLat in WGS84' })
+  @ApiResponse({ status: 200, description: 'Bounded Survey GeoJSON FeatureCollection', schema: SURVEY_VIEWPORT_SCHEMA })
+  @ApiResponse({ status: 400, description: 'INVALID_BBOX', schema: SURVEY_ERROR_SCHEMA })
+  @ApiResponse({ status: 401, description: 'UNAUTHORIZED', schema: SURVEY_ERROR_SCHEMA })
+  @ApiResponse({ status: 403, description: 'FORBIDDEN', schema: SURVEY_ERROR_SCHEMA })
+  async viewport(@Query('bbox') bboxValue: string) {
+    const bbox: BboxTuple = requireValidBbox(bboxValue);
+    const rows = await this.surveyViewport.withinBbox(bbox);
+    return {
+      type: 'FeatureCollection' as const,
+      features: rows.map(({ id, geometry }) => ({
+        type: 'Feature' as const,
+        id: String(id),
+        geometry,
+        properties: { id: String(id) },
+      })),
+      limit: SURVEY_VIEWPORT_LIMIT,
+    };
+  }
 
   @Get('sites/:code/surveys')
   @UseGuards(AuthGuard)

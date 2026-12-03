@@ -13,14 +13,17 @@ export interface SeagrassMapProps {
   surveyPoints?: SurveyPointFeatureCollection | null;
   selectedSiteCode?: string | null;
   resetViewSignal?: number;
-  onInitialBounds: (bounds: BboxBounds) => void;
-  onSettledBounds: (bounds: BboxBounds) => void;
+  onInitialBounds: (bounds: BboxBounds, zoom: number) => void;
+  onSettledBounds: (bounds: BboxBounds, zoom: number) => void;
   onSelectSite?: (feature: SiteFeature) => void;
   onMapReady?: (map: maplibregl.Map) => void;
   onBasemapError?: (message: string) => void;
+  basemapStyle?: "liberty" | "bright";
+  onBasemapStyleChange?: (style: "liberty" | "bright") => void;
   siteSelectionEnabled?: boolean;
   /** Enables temporary map point placement for Survey creation. */
   surveyPointPlacementEnabled?: boolean;
   /** Receives WGS84 longitude/latitude selected in Survey placement mode. */
   onSurveyPointPlace?: (coordinates: [number, number]) => void;
+  layerVisibility?: { sites: boolean; provinces: boolean; surveys: boolean };
 }

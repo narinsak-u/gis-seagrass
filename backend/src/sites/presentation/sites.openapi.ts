@@ -46,7 +46,7 @@ export const SITE_FEATURE_SCHEMA = {
     properties: siteSummary,
   },
 } satisfies SchemaObject;
-export const SITE_PATCH_ERROR_SCHEMA = {
+export const SITE_PATCH_ERROR_SCHEMA: SchemaObject = {
   anyOf: [
     SITE_ERROR_SCHEMA,
     {
@@ -64,8 +64,23 @@ export const SITE_PATCH_ERROR_SCHEMA = {
         },
       },
     },
+    {
+      type: 'object',
+      required: ['error'],
+      properties: {
+        error: {
+          type: 'object',
+          required: ['code', 'message', 'details'],
+          properties: {
+            code: { type: 'string', enum: ['SURVEYS_OUTSIDE'] },
+            message: { type: 'string' },
+            details: { type: 'object', required: ['surveyIds'], properties: { surveyIds: { type: 'array', items: { type: 'string' } } } },
+          },
+        },
+      },
+    },
   ],
-} satisfies SchemaObject;
+};
 const publicSiteFeatureSchema = {
   ...SITE_FEATURE_SCHEMA,
   properties: {

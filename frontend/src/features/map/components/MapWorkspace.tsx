@@ -23,6 +23,13 @@ import {
   type ViewportSitesState,
 } from "@/src/features/sites/viewport";
 import type { SurveyPointFeatureCollection } from "@/src/features/surveys/types";
+import {
+  fetchSurveyViewport,
+  resolveVisibleSurveyPoints,
+  shouldFetchSurveyViewport,
+} from "@/src/features/surveys/viewport-api";
+import { isAuthorizedSurveyRole } from "@/src/features/surveys/types";
+
 import { AppHeader } from "@/src/features/shared/components/AppHeader";
 import { SeagrassMap } from "./SeagrassMap";
 import { MapWorkspaceStatus } from "./MapWorkspaceStatus";
@@ -42,6 +49,10 @@ export interface MapWorkspaceProps {
   selectedSiteCode?: string | null;
   /** Optional selected-Site Survey points plotted above Site polygons (Ticket 05). */
   surveyPoints?: SurveyPointFeatureCollection | null;
+  surveyToken?: string | null;
+  surveyRole?: string | null;
+  surveySessionEpoch?: number;
+  onSurveyUnauthorized?: (message: string, token: string, expectedEpoch: number) => void;
   /** Whether a map click should place a Survey point draft. */
   surveyPointPlacementEnabled?: boolean;
   /** Receives coordinates selected while placing a Survey point. */
@@ -71,6 +82,10 @@ export function MapWorkspace({
   provinceFilter,
   visibleSitesOverride,
   selectedSiteCode = null,
+  surveyToken = null,
+  surveyRole = null,
+  surveySessionEpoch = 0,
+  onSurveyUnauthorized,
   surveyPoints = null,
   surveyPointPlacementEnabled = false,
   onSurveyPointPlace,
@@ -82,15 +97,20 @@ export function MapWorkspace({
   onProvincesChange,
   siteSelectionEnabled = true,
 }: MapWorkspaceProps) {
+  const [zoom, setZoom] = useState(0);
+  const [layerVisibility, setLayerVisibility] = useState({ sites: true, provinces: true, surveys: true });
+  const [basemapStyle, setBasemapStyle] = useState<"liberty" | "bright">("liberty");
+  const [resetViewSignal, setResetViewSignal] = useState(0);
   const [settledBounds, setSettledBounds] = useState<BboxBounds | null>(null);
   const [basemapNotice, setBasemapNotice] = useState<string | null>(null);
-  const [resetViewSignal, setResetViewSignal] = useState(0);
   const [viewportPending, setViewportPending] = useState(false);
   const queryClient = useQueryClient();
 
   const onViewportStateChangeRef = useRef(onViewportStateChange);
   const onViewportBoundsChangeRef = useRef(onViewportBoundsChange);
   const onProvincesChangeRef = useRef(onProvincesChange);
+  const onSurveyUnauthorizedRef = useRef(onSurveyUnauthorized);
+  onSurveyUnauthorizedRef.current = onSurveyUnauthorized;
   const handledRetrySignalRef = useRef(retrySignal);
   const viewportDebouncerRef = useRef<ReturnType<typeof createViewportDebouncer> | null>(null);
   if (!viewportDebouncerRef.current) {
@@ -107,6 +127,52 @@ export function MapWorkspace({
     isValidBboxBounds(normalizedBounds)
       ? formatBbox(normalizedBounds)
       : null;
+  const surveyEligible = shouldFetchSurveyViewport({
+    enabled: Boolean(surveyToken && layerVisibility.surveys && bboxString && !viewportPending),
+    role: surveyRole,
+    selectedSiteCode,
+    zoom,
+  });
+  const surveyViewportQuery = useQuery({
+    queryKey: ["surveys", "viewport", surveySessionEpoch, bboxString],
+    queryFn: async ({ signal }) => {
+      const requestToken = surveyToken!;
+      const expectedEpoch = surveySessionEpoch;
+      try {
+        return await fetchSurveyViewport({ bbox: bboxString!, token: requestToken, signal });
+      } catch (error) {
+        if (error instanceof ApiClientError && error.status === 401) {
+          onSurveyUnauthorizedRef.current?.(error.message, requestToken, expectedEpoch);
+        }
+        throw error;
+      }
+    },
+    enabled: surveyEligible,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiClientError && (error.status === 401 || error.status === 403)) {
+        return false;
+      }
+      return failureCount < 1;
+    },
+  });
+  useEffect(() => {
+    if (!surveyToken || !isAuthorizedSurveyRole(surveyRole)) {
+      void queryClient.cancelQueries({ queryKey: ["surveys", "viewport"] });
+      queryClient.removeQueries({ queryKey: ["surveys", "viewport"] });
+    }
+  }, [surveyToken, surveyRole, queryClient]);
+  useEffect(() => {
+    if (!surveyEligible) void queryClient.cancelQueries({ queryKey: ["surveys", "viewport"] });
+  }, [surveyEligible, queryClient]);
+  const authorized = Boolean(surveyToken && isAuthorizedSurveyRole(surveyRole));
+  const visibleSurveyPoints = resolveVisibleSurveyPoints({
+    authorized,
+    selectedSiteCode,
+    selectedSitePoints: surveyPoints,
+    viewportEligible: surveyEligible,
+    viewportPoints: surveyViewportQuery.data,
+    viewportIsError: surveyViewportQuery.isError,
+  });
   const provincesQuery = useQuery({
     ...provinceViewportQueryOptions(bboxString ?? ""),
     enabled: bboxString !== null && !viewportPending,
@@ -151,14 +217,16 @@ export function MapWorkspace({
     if (bboxString && !viewportPending) void sitesQuery.refetch();
   }, [retrySignal, sitesQuery.refetch, bboxString, viewportPending]);
 
-  const handleInitialBounds = useCallback((bounds: BboxBounds) => {
+  const handleInitialBounds = useCallback((bounds: BboxBounds, initialZoom: number) => {
+    setZoom(initialZoom);
     onViewportBoundsChangeRef.current?.(bounds);
     viewportDebouncerRef.current?.cancel();
     setViewportPending(false);
     setSettledBounds(bounds);
   }, []);
 
-  const handleSettledBounds = useCallback((bounds: BboxBounds) => {
+  const handleSettledBounds = useCallback((bounds: BboxBounds, nextZoom: number) => {
+    setZoom(nextZoom);
     onViewportBoundsChangeRef.current?.(bounds);
     const nextBounds = isValidBboxBounds(bounds) ? normalizeBboxBounds(bounds) : null;
     if (bboxString && nextBounds && isValidBboxBounds(nextBounds) && formatBbox(nextBounds) === bboxString) {
@@ -166,6 +234,7 @@ export function MapWorkspace({
     }
     void queryClient.cancelQueries({ queryKey: ["sites", "viewport"] });
     void queryClient.cancelQueries({ queryKey: ["provinces", "viewport"] });
+    void queryClient.cancelQueries({ queryKey: ["surveys", "viewport"] });
     setViewportPending(true);
     onViewportStateChangeRef.current?.({
       status: "loading",
@@ -224,11 +293,62 @@ export function MapWorkspace({
               {siteCreationAction}
             </div>
           )}
+          <div className="absolute right-3 top-28 z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-2">
+            <fieldset className="rounded-lg border border-[#CFDDE0] bg-white/95 p-2 text-xs shadow">
+              <legend className="sr-only">Basemap</legend>
+              <label className="flex min-h-8 items-center gap-2 px-1 font-medium">
+                Style
+                <select
+                  aria-label="Basemap"
+                  value={basemapStyle}
+                  onChange={(event) => {
+                    setBasemapNotice(null);
+                    setBasemapStyle(event.currentTarget.value as "liberty" | "bright");
+                  }}
+                  className="min-h-8 min-w-0 rounded border border-[#CFDDE0] bg-white px-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D6E6E]"
+                >
+                  <option value="liberty">OpenFreeMap Liberty</option>
+                  <option value="bright">OpenFreeMap Bright</option>
+                </select>
+              </label>
+              <p className="max-w-64 px-1 pt-1 text-[10px] leading-4 text-[#52666B]">
+                <a href="https://openfreemap.org/" target="_blank" rel="noreferrer" className="underline">OpenFreeMap</a>
+                {" · "}
+                <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">© OpenStreetMap contributors (ODbL)</a>
+                {" · "}
+                <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer" className="underline">© OpenMapTiles (CC BY 4.0)</a>
+              </p>
+            </fieldset>
+            <fieldset className="rounded-lg border border-[#CFDDE0] bg-white/95 p-2 text-xs shadow">
+              <legend className="sr-only">Map layers</legend>
+              {(["sites", "provinces", "surveys"] as const).map((layer) => (
+                <label key={layer} className="flex min-h-8 items-center gap-2 px-1">
+                  <input
+                    type="checkbox"
+                    checked={layerVisibility[layer]}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setLayerVisibility((current) => ({ ...current, [layer]: checked }));
+                    }}
+                  />
+                  {layer === "surveys" ? "Surveys" : layer[0].toUpperCase() + layer.slice(1)}
+                </label>
+              ))}
+              <p className="max-w-48 px-1 pt-1 text-[10px] text-[#52666B]">
+                {isAuthorizedSurveyRole(surveyRole) && surveyToken
+                  ? "Surveys shown at zoom 12+ or for the selected Site."
+                  : "Sign in with an authorized role to view protected Survey points."}
+              </p>
+            </fieldset>
+          </div>
           <SeagrassMap
             sites={displayedSites}
             provinces={provincesState.data}
-            surveyPoints={surveyPoints}
+            surveyPoints={visibleSurveyPoints}
             selectedSiteCode={selectedSiteCode}
+            layerVisibility={layerVisibility}
+            basemapStyle={basemapStyle}
+            onBasemapStyleChange={setBasemapStyle}
             siteSelectionEnabled={siteSelectionEnabled}
             surveyPointPlacementEnabled={surveyPointPlacementEnabled}
             onSurveyPointPlace={onSurveyPointPlace}
@@ -245,7 +365,9 @@ export function MapWorkspace({
             provinceState={provincesState}
             siteCount={siteCount}
             provinceCount={provinceCount}
-            surveyPointCount={surveyPoints?.features.length ?? 0}
+            surveyPointCount={
+              layerVisibility.surveys ? (visibleSurveyPoints?.features.length ?? 0) : 0
+            }
             basemapNotice={basemapNotice}
             onRetrySites={handleRetry}
             onResetView={handleResetView}

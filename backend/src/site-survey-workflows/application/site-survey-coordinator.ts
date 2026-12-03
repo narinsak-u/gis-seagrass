@@ -20,19 +20,26 @@ export class SiteSurveyCoordinator {
   }
 
 
-  async importSite(site: SiteWriteInput): Promise<'INSERTED' | 'SKIPPED' | 'INVALID_GEOMETRY' | 'OUTSIDE_COVERAGE'> {
+  async importSite(site: SiteWriteInput): Promise<'INSERTED' | 'SKIPPED' | 'INVALID_GEOMETRY' | 'OUTSIDE_COVERAGE' | 'SITE_OVERLAP'> {
     try {
-      return await this.transaction(async (tx) => await this.sites.import(tx, site) ? 'INSERTED' : 'SKIPPED');
+      return await this.transaction(async (tx) => {
+        await this.sites.lockGeometryWrites(tx);
+        return await this.sites.import(tx, site) ? 'INSERTED' : 'SKIPPED';
+      });
     } catch (error) {
       if (error instanceof ApplicationError && error.code === 'INVALID_GEOMETRY') return 'INVALID_GEOMETRY';
       if (error instanceof ApplicationError && error.code === 'OUTSIDE_COVERAGE') return 'OUTSIDE_COVERAGE';
+      if (error instanceof ApplicationError && error.code === 'SITE_OVERLAP') return 'SITE_OVERLAP';
       throw error;
     }
   }
 
 
   create(site: SiteWriteInput, actorId: string) {
-    return this.transaction((tx) => this.sites.create(tx, site, actorId));
+    return this.transaction(async (tx) => {
+      await this.sites.lockGeometryWrites(tx);
+      return this.sites.create(tx, site, actorId);
+    });
   }
 
   transaction<T>(work: (tx: SiteWriteTransaction) => Promise<T>): Promise<T> {
@@ -57,6 +64,7 @@ export class SiteSurveyCoordinator {
 
   update(code: string, patch: SitePatch, actorId: string) {
     return this.transaction(async (tx) => {
+      if (patch.geometry) await this.sites.lockGeometryWrites(tx);
       const current = await this.sites.lock(tx, code);
       if (!current) throw new ApplicationError('SITE_NOT_FOUND', 'Site not found');
       if (current.version !== patch.version) {
@@ -70,8 +78,10 @@ export class SiteSurveyCoordinator {
       if (patch.geometry) {
         const source = JSON.stringify(patch.geometry);
         const derived = await this.sites.deriveSpatial(tx, source);
-        if (await this.surveyConstraints.hasSurveysOutside(tx, current.id, source)) {
-          throw new ApplicationError('SURVEYS_OUTSIDE', 'Geometry would strand linked Surveys');
+        await this.sites.assertNoOverlap(tx, current.id, source);
+        const surveyIds = await this.surveyConstraints.surveysOutside(tx, current.id, source);
+        if (surveyIds.length) {
+          throw new ApplicationError('SURVEYS_OUTSIDE', 'Geometry would strand linked Surveys', { surveyIds });
         }
         spatial = { ...derived, source };
       }

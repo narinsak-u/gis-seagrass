@@ -17,18 +17,18 @@ export class DrizzleSiteSurveyConstraintRepository implements SiteSurveyConstrai
     return result.length > 0;
   }
 
-  async hasSurveysOutside(context: SiteWriteTransaction, siteId: string, geometry: string): Promise<boolean> {
+  async surveysOutside(context: SiteWriteTransaction, siteId: string, geometry: string): Promise<string[]> {
     const tx = asDrizzleTransaction(context);
     const result = await tx
-      .select({ id: surveys.id })
+      .select({ id: sql<string>`${surveys.id}::text` })
       .from(surveys)
       .where(
         and(
           eq(surveys.siteId, BigInt(siteId)),
-          sql`NOT ST_DWithin(${surveys.geom}::geography, ST_SetSRID(ST_GeomFromGeoJSON(${geometry}), 4326)::geography, 50)`,
+          sql`ST_Distance(${surveys.geom}::geography, ST_SetSRID(ST_GeomFromGeoJSON(${geometry}), 4326)::geography) > 50`,
         ),
       )
-      .limit(1);
-    return result.length > 0;
+      .orderBy(surveys.id);
+    return result.map(({ id }) => id);
   }
 }

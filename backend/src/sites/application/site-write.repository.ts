@@ -1,6 +1,7 @@
 import type { SiteWriteTransaction } from '../../site-survey-workflows';
 
 export interface SiteWriteRepository {
+  lockGeometryWrites(tx: SiteWriteTransaction): Promise<void>;
   create(tx: SiteWriteTransaction, site: SiteWriteInput, actorId: string): Promise<SiteFeature>;
   hasCode(tx: SiteWriteTransaction, code: string): Promise<boolean>;
   import(tx: SiteWriteTransaction, site: SiteWriteInput): Promise<boolean>;
@@ -9,6 +10,7 @@ export interface SiteWriteRepository {
   lockForSurvey(tx: SiteWriteTransaction, code: string, lon: number, lat: number): Promise<{ id: string; within: boolean } | null>;
   lockActive(tx: SiteWriteTransaction, id: string): Promise<boolean>;
   withinDistance(tx: SiteWriteTransaction, id: string, lon: number, lat: number): Promise<boolean>;
+  assertNoOverlap(tx: SiteWriteTransaction, siteId: string, source: string): Promise<void>;
   update(tx: SiteWriteTransaction, site: LockedSite, patch: SitePatch, actorId: string, spatial?: SiteSpatial): Promise<SiteFeature>;
   retire(tx: SiteWriteTransaction, site: LockedSite, actorId: string): Promise<void>;
 }

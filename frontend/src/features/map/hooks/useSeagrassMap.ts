@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import * as maplibregl from "maplibre-gl";
 import { buildSiteStatusStrokeExpression } from "@/src/features/sites/status";
-import { ensureSeagrassMapLayers } from "../map-layers";
+import { applyLayerVisibility, ensureSeagrassMapLayers } from "../map-layers";
 import type { ProvinceFeatureCollection } from "@/src/features/provinces/types";
 import type {
   BboxBounds,
@@ -18,6 +18,7 @@ import {
   DEFAULT_MAP_ZOOM,
   EMPTY_FEATURE_COLLECTION,
   EMPTY_PROVINCE_COLLECTION,
+  OPENFREEMAP_BRIGHT_STYLE_URL,
   OPENFREEMAP_LIBERTY_STYLE_URL,
   PROVINCE_SOURCE_ID,
   SITE_FILL_LAYER_ID,
@@ -85,21 +86,28 @@ export function useSeagrassMap({
   onSelectSite,
   onMapReady,
   onBasemapError,
+  basemapStyle = "liberty",
+  onBasemapStyleChange,
   siteSelectionEnabled = true,
   surveyPointPlacementEnabled = false,
   onSurveyPointPlace,
+  layerVisibility = { sites: true, provinces: true, surveys: true },
 }: SeagrassMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const surveyPopupRef = useRef<maplibregl.Popup | null>(null);
   const surveyPlacementMarkerRef = useRef<maplibregl.Marker | null>(null);
   const layersReadyRef = useRef(false);
+  const lastWorkingStyleRef = useRef(OPENFREEMAP_LIBERTY_STYLE_URL);
+  const requestedStyleRef = useRef(OPENFREEMAP_LIBERTY_STYLE_URL);
+  const switchingStyleRef = useRef(false);
   const latestSitesRef = useRef<SiteFeatureCollection>(EMPTY_FEATURE_COLLECTION);
   const latestProvincesRef = useRef<ProvinceFeatureCollection>(EMPTY_PROVINCE_COLLECTION);
   const latestSurveyPointsRef = useRef<SurveyPointFeatureCollection>(EMPTY_SURVEY_POINT_COLLECTION);
+  const latestSelectedCodeRef = useRef(selectedSiteCode);
   const siteSelectionEnabledRef = useRef(siteSelectionEnabled);
   const surveyPointPlacementEnabledRef = useRef(surveyPointPlacementEnabled);
-  const latestSelectedCodeRef = useRef<string | null>(selectedSiteCode);
+  const latestLayerVisibilityRef = useRef(layerVisibility);
 
   const onInitialBoundsRef = useRef(onInitialBounds);
   const onSettledBoundsRef = useRef(onSettledBounds);
@@ -107,6 +115,7 @@ export function useSeagrassMap({
   const onSurveyPointPlaceRef = useRef(onSurveyPointPlace);
   const onMapReadyRef = useRef(onMapReady);
   const onBasemapErrorRef = useRef(onBasemapError);
+  const onBasemapStyleChangeRef = useRef(onBasemapStyleChange);
 
   onInitialBoundsRef.current = onInitialBounds;
   onSettledBoundsRef.current = onSettledBounds;
@@ -114,12 +123,14 @@ export function useSeagrassMap({
   onSurveyPointPlaceRef.current = onSurveyPointPlace;
   onMapReadyRef.current = onMapReady;
   onBasemapErrorRef.current = onBasemapError;
+  onBasemapStyleChangeRef.current = onBasemapStyleChange;
   latestSitesRef.current = sites ?? EMPTY_FEATURE_COLLECTION;
   latestProvincesRef.current = provinces ?? EMPTY_PROVINCE_COLLECTION;
   latestSurveyPointsRef.current = surveyPoints ?? EMPTY_SURVEY_POINT_COLLECTION;
   siteSelectionEnabledRef.current = siteSelectionEnabled;
   surveyPointPlacementEnabledRef.current = surveyPointPlacementEnabled;
   latestSelectedCodeRef.current = selectedSiteCode;
+  latestLayerVisibilityRef.current = layerVisibility;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -157,26 +168,39 @@ export function useSeagrassMap({
         provinces: latestProvincesRef.current,
         surveyPoints: latestSurveyPointsRef.current,
         selectedSiteCode: latestSelectedCodeRef.current,
+        visibility: latestLayerVisibilityRef.current,
       });
       layersReadyRef.current = true;
     };
 
-    const handleLoad = () => {
+    const handleStyleLoad = () => {
       ensureMapLayers();
+    };
+
+    const handleStyleIdle = () => {
+      if (!switchingStyleRef.current) return;
+      lastWorkingStyleRef.current = requestedStyleRef.current;
+      switchingStyleRef.current = false;
+    };
+
+    const handleLoad = () => {
       onMapReadyRef.current?.(map);
-      onInitialBoundsRef.current(readMapBounds(map));
+      onInitialBoundsRef.current(readMapBounds(map), map.getZoom());
     };
 
     const handleMoveEnd = () => {
-      onSettledBoundsRef.current(readMapBounds(map));
+      onSettledBoundsRef.current(readMapBounds(map), map.getZoom());
     };
 
     const handleSurveyPointClick = (event: maplibregl.MapLayerMouseEvent) => {
       if (surveyPointPlacementEnabledRef.current) return;
       const feature = event.features?.[0];
       if (!feature || feature.geometry.type !== "Point") return;
-      const coords = feature.geometry.coordinates as [number, number];
-      if (!Array.isArray(coords) || coords.length < 2) return;
+      const point = latestSurveyPointsRef.current.features.find(
+        (candidate) => candidate.properties.id === feature.properties?.id,
+      );
+      if (!point) return;
+      const coords = point.geometry.coordinates;
 
       surveyPopupRef.current?.remove();
       const popup = new maplibregl.Popup({
@@ -233,7 +257,18 @@ export function useSeagrassMap({
 
     const handleMapError = (event: maplibregl.ErrorEvent) => {
       const message = event.error?.message;
-      if (message && !layersReadyRef.current) {
+      if (switchingStyleRef.current) {
+        const workingStyle = lastWorkingStyleRef.current;
+        requestedStyleRef.current = workingStyle;
+        switchingStyleRef.current = false;
+        map.setStyle(workingStyle);
+        onBasemapStyleChangeRef.current?.(
+          workingStyle === OPENFREEMAP_BRIGHT_STYLE_URL ? "bright" : "liberty",
+        );
+        onBasemapErrorRef.current?.(
+          "That basemap could not load. Returned to the last working style.",
+        );
+      } else if (message && !layersReadyRef.current) {
         onBasemapErrorRef.current?.(
           "Basemap tiles are temporarily unavailable. Site boundaries can still be loaded.",
         );
@@ -241,6 +276,8 @@ export function useSeagrassMap({
     };
 
     map.on("load", handleLoad);
+    map.on("style.load", handleStyleLoad);
+    map.on("idle", handleStyleIdle);
     map.on("moveend", handleMoveEnd);
     map.on("click", SURVEY_POINT_LAYER_ID, handleSurveyPointClick);
     map.on("mouseenter", SURVEY_POINT_LAYER_ID, handleSurveyMouseEnter);
@@ -255,6 +292,8 @@ export function useSeagrassMap({
       surveyPopupRef.current?.remove();
       surveyPopupRef.current = null;
       map.off("load", handleLoad);
+      map.off("style.load", handleStyleLoad);
+      map.off("idle", handleStyleIdle);
       map.off("moveend", handleMoveEnd);
       map.off("click", SURVEY_POINT_LAYER_ID, handleSurveyPointClick);
       map.off("mouseenter", SURVEY_POINT_LAYER_ID, handleSurveyMouseEnter);
@@ -267,6 +306,20 @@ export function useSeagrassMap({
       mapRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const styleUrl =
+      basemapStyle === "bright"
+        ? OPENFREEMAP_BRIGHT_STYLE_URL
+        : OPENFREEMAP_LIBERTY_STYLE_URL;
+    if (styleUrl === requestedStyleRef.current) return;
+    requestedStyleRef.current = styleUrl;
+    switchingStyleRef.current = true;
+    layersReadyRef.current = false;
+    map.setStyle(styleUrl);
+  }, [basemapStyle]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -363,6 +416,12 @@ export function useSeagrassMap({
       duration: 500,
     });
   }, [resetViewSignal]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !layersReadyRef.current) return;
+    applyLayerVisibility(map, layerVisibility);
+  }, [layerVisibility]);
 
   return containerRef;
 }

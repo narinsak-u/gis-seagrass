@@ -82,14 +82,14 @@ integration('PATCH /sites requires admin before validation or Site lookup', asyn
 
 integration('PATCH /sites serializes same-version edits and records admin audit fields', async () => {
   const code = `PATCH-RACE-${postToken}`;
-  const created = await createSite(siteFeature(code, polygon(100.15, 10.15, 100.25, 10.25)));
+  const created = await createSite(siteFeature(code, polygon(100.45, 10.1, 100.46, 10.11)));
   expect(created.response.status).toBe(201);
   const ref = `patch-race-survey-${siteToken}`;
   surveyRefs.push(ref);
   const site = await pool!.query<{ id: string }>('SELECT id FROM sites WHERE code = $1', [code]);
   await pool!.query(
     `INSERT INTO surveys (site_id,survey_ref,geom,surveyed_on,cover_percent)
-     VALUES ($1,$2,ST_SetSRID(ST_MakePoint(100.2,10.2),4326),CURRENT_DATE,40)`,
+     VALUES ($1,$2,ST_SetSRID(ST_MakePoint(100.455,10.105),4326),CURRENT_DATE,40)`,
     [site.rows[0].id, ref],
   );
   const before = await pool!.query<{ created_by: string | null; updated_by: string | null }>(
@@ -117,7 +117,7 @@ integration('PATCH /sites serializes same-version edits and records admin audit 
   expect(stored.rows[0].created_by).toBe(before.rows[0].created_by);
   expect(stored.rows[0].updated_by).toBe(users.admin);
   expect(stored.rows[0].updated_at).toBeTruthy();
-  const combinedEdit = await patchSite(code, { version: 2, name: 'Combined edit', geometry: polygon(100.16, 10.16, 100.26, 10.26) });
+  const combinedEdit = await patchSite(code, { version: 2, name: 'Combined edit', geometry: polygon(100.451, 10.101, 100.461, 10.111) });
   expect(combinedEdit.response.status).toBe(200);
   const spatialInvariant = await pool!.query<{ within: boolean }>(
     'SELECT ST_DWithin(s.geom::geography, v.geom::geography, 50) AS within FROM sites s JOIN surveys v ON v.site_id = s.id WHERE s.code = $1 AND v.survey_ref = $2',
@@ -168,10 +168,119 @@ const siteFeature = (code: string, geometry: unknown, extra: Record<string, unkn
   geometry,
   properties: { code, name: `New ${code}`, ...extra },
 });
+function latitudeMetersPerDegree(latitude: number) {
+  const radians = latitude * Math.PI / 180;
+  return 111_132.92 - 559.82 * Math.cos(2 * radians) + 1.175 * Math.cos(4 * radians);
+}
+
+function longitudeMetersPerDegree(latitude: number) {
+  const radians = latitude * Math.PI / 180;
+  return (6_378_137 * Math.cos(radians) / Math.sqrt(1 - 0.00669437999014 * Math.sin(radians) ** 2)) * Math.PI / 180;
+}
+
+function overlapPolygon(west: number, south: number, areaSquareMeters: number) {
+  return polygon(
+    west,
+    south,
+    west + areaSquareMeters / 5 / longitudeMetersPerDegree(south),
+    south + 5 / latitudeMetersPerDegree(south),
+  );
+}
+
+integration('PATCH /sites rejects active geometry overlaps over one square meter only', async () => {
+  const west = 100.7;
+  const south = 10.5;
+  const blocker = await createSite(siteFeature(
+    `PATCH-OVERLAP-BLOCKER-${postToken}`,
+    polygon(west, south, west + 50 / longitudeMetersPerDegree(south), south + 10 / latitudeMetersPerDegree(south)),
+  ));
+  expect(blocker.response.status).toBe(201);
+  const code = `PATCH-OVERLAP-TARGET-${postToken}`;
+  const original = polygon(100.5, 10.1, 100.6, 10.2);
+  const created = await createSite(siteFeature(code, original));
+  expect(created.response.status).toBe(201);
+
+  const unchanged = await patchSite(code, { version: 1, geometry: original });
+  expect(unchanged.response.status).toBe(200);
+  const withinLimit = await patchSite(code, { version: 2, geometry: overlapPolygon(west + 10 / longitudeMetersPerDegree(south), south, 1) });
+  expect(withinLimit.response.status).toBe(200);
+
+  const before = await pool!.query<{ version: number; geometry: unknown }>(
+    'SELECT version, ST_AsGeoJSON(geom)::jsonb AS geometry FROM sites WHERE code = $1', [code],
+  );
+  const rejected = await patchSite(code, { version: 3, geometry: overlapPolygon(west + 30 / longitudeMetersPerDegree(south), south, 1.01) });
+  expect(rejected.response.status).toBe(409);
+  expect((rejected.body.error as Record<string, unknown>).code).toBe('SITE_OVERLAP');
+  const after = await pool!.query<{ version: number; geometry: unknown }>(
+    'SELECT version, ST_AsGeoJSON(geom)::jsonb AS geometry FROM sites WHERE code = $1', [code],
+  );
+  expect(after.rows[0]).toStrictEqual(before.rows[0]);
+
+  const retiredCode = `PATCH-OVERLAP-RETIRED-${postToken}`;
+  const retired = await createSite(siteFeature(retiredCode, polygon(100.3, 10.3, 100.4, 10.4)));
+  expect(retired.response.status).toBe(201);
+  expect((await deleteSite(retiredCode)).status).toBe(204);
+  const retiredOverlap = await patchSite(code, { version: 3, geometry: polygon(100.3, 10.3, 100.4, 10.4) });
+  expect(retiredOverlap.response.status).toBe(200);
+});
+
+integration('PATCH /sites name-only edits do not wait for geometry writes or reject existing overlaps', async () => {
+  const code = `PATCH-NAME-LOCK-${postToken}`;
+  const created = await createSite(siteFeature(code, polygon(100.5, 10.3, 100.55, 10.35)));
+  expect(created.response.status).toBe(201);
+  const blockerCode = `PATCH-NAME-OVERLAP-${postToken}`;
+  const blocker = await createSite(siteFeature(blockerCode, polygon(100.6, 10.3, 100.65, 10.35)));
+  expect(blocker.response.status).toBe(201);
+  await pool!.query(
+    'UPDATE sites SET geom = (SELECT geom FROM sites WHERE code = $2) WHERE code = $1',
+    [code, blockerCode],
+  );
+  const lock = await pool!.connect();
+  try {
+    await lock.query('BEGIN');
+    await lock.query('SELECT pg_advisory_xact_lock(192837466)');
+    const patch = patchSite(code, { version: 1, name: 'Independent rename' });
+    let timer: NodeJS.Timeout | undefined;
+    const result = await Promise.race([
+      patch.then((value) => ({ value })),
+      new Promise<{ timeout: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timeout: true }), 1_000);
+      }),
+    ]);
+    clearTimeout(timer);
+    expect('value' in result).toBe(true);
+    if ('value' in result) {
+      expect(result.value.response.status).toBe(200);
+      expect((result.value.body.properties as Record<string, unknown>).name).toBe('Independent rename');
+    }
+  } finally {
+    await lock.query('ROLLBACK');
+    lock.release();
+  }
+});
+
+integration('PATCH /sites locks geometry writes before editing the Site row', async () => {
+  const code = `PATCH-GEO-LOCK-${postToken}`;
+  const created = await createSite(siteFeature(code, polygon(100.5, 10.1, 100.55, 10.15)));
+  expect(created.response.status).toBe(201);
+  const lock = await pool!.connect();
+  await lock.query('BEGIN');
+  await lock.query('SELECT pg_advisory_xact_lock(192837466)');
+  const patch = patchSite(code, { version: 1, geometry: polygon(100.501, 10.101, 100.551, 10.151) });
+  try {
+    await waitForBlockedQuery('pg_advisory_xact_lock');
+    const row = await pool!.query('SELECT id FROM sites WHERE code = $1 FOR UPDATE NOWAIT', [code]);
+    expect(row.rowCount).toBe(1);
+  } finally {
+    await lock.query('ROLLBACK');
+    lock.release();
+  }
+  expect((await patch).response.status).toBe(200);
+});
 
 integration('PATCH /sites enforces version and fields, then preserves spatial values for name-only edits', async () => {
   const code = `PATCH-${postToken}`;
-  const { response: created, body: createdBody } = await createSite(siteFeature(code, polygon(100.15, 10.15, 100.25, 10.25)));
+  const { response: created, body: createdBody } = await createSite(siteFeature(code, polygon(100.5, 10.5, 100.55, 10.55)));
   expect(created.status).toBe(201);
   const original = createdBody.properties as Record<string, unknown>;
   for (const body of [
@@ -209,7 +318,7 @@ integration('PATCH /sites enforces version and fields, then preserves spatial va
 
 integration('PATCH /sites recomputes geometry and rejects invalid coverage or stranded Surveys atomically', async () => {
   const code = `PATCH-GEO-${postToken}`;
-  const { response: created, body: createdBody } = await createSite(siteFeature(code, polygon(100.15, 10.15, 100.25, 10.25)));
+  const { response: created, body: createdBody } = await createSite(siteFeature(code, polygon(100.5, 10.7, 100.55, 10.75)));
   expect(created.status).toBe(201);
   const originalProps = createdBody.properties as Record<string, unknown>;
   const site = await pool!.query<{ id: string }>('SELECT id FROM sites WHERE code = $1', [code]);
@@ -217,17 +326,17 @@ integration('PATCH /sites recomputes geometry and rejects invalid coverage or st
   surveyRefs.push(ref);
   await pool!.query(
     `INSERT INTO surveys (site_id,survey_ref,geom,surveyed_on,cover_percent)
-     VALUES ($1,$2,ST_SetSRID(ST_MakePoint(100.2,10.2),4326),CURRENT_DATE,40)`,
+     VALUES ($1,$2,ST_SetSRID(ST_MakePoint(100.525,10.725),4326),CURRENT_DATE,40)`,
     [site.rows[0].id, ref],
   );
-  const near = await patchSite(code, { version: 1, geometry: polygon(100.199, 10.199, 100.201, 10.201) });
+  const near = await patchSite(code, { version: 1, geometry: polygon(100.524, 10.724, 100.526, 10.726) });
   expect(near.response.status).toBe(200);
   const nearProps = near.body.properties as Record<string, unknown>;
   expect(nearProps.name).toBe(originalProps.name);
   expect(nearProps.area_rai).not.toBe(originalProps.area_rai);
   expect(nearProps.province_code).toBe(originalProps.province_code);
   const before = await pool!.query<{ version: number; area_rai: string }>('SELECT version, area_rai::text FROM sites WHERE code = $1', [code]);
-  const outside = await patchSite(code, { version: 2, geometry: polygon(100.5, 10.5, 100.6, 10.6) });
+  const outside = await patchSite(code, { version: 2, geometry: polygon(100.5, 10.8, 100.6, 10.9) });
   expect(outside.response.status).toBe(409);
   expect((outside.body.error as Record<string, unknown>).code).toBe('SURVEYS_OUTSIDE');
   const saved = await pool!.query<{ version: number; area_rai: string }>('SELECT version, area_rai::text FROM sites WHERE code = $1', [code]);
@@ -239,20 +348,46 @@ integration('PATCH /sites recomputes geometry and rejects invalid coverage or st
   expect(invalidGeometry.response.status).toBe(400);
   expect((invalidGeometry.body.error as Record<string, unknown>).code).toBe('INVALID_GEOMETRY');
 });
+integration('PATCH identifies every stranded Survey with lossless numeric IDs', async () => {
+  const code = `PATCH-MULTI-${postToken}`;
+  const created = await createSite(siteFeature(code, polygon(100.8, 10.7, 100.85, 10.75)));
+  expect(created.response.status).toBe(201);
+  const site = await pool!.query<{ id: string }>('SELECT id FROM sites WHERE code = $1', [code]);
+  const ids = ['9007199254740993', '9007199254740994'];
+  const refs = [`patch-multi-1-${siteToken}`, `patch-multi-2-${siteToken}`];
+  surveyRefs.push(...refs);
+  await pool!.query(
+    `INSERT INTO surveys (id,site_id,survey_ref,geom,surveyed_on,cover_percent) OVERRIDING SYSTEM VALUE
+     VALUES ($1,$2,$3,ST_SetSRID(ST_MakePoint(100.825,10.725),4326),CURRENT_DATE,40),
+            ($4,$2,$5,ST_SetSRID(ST_MakePoint(100.825,10.725),4326),CURRENT_DATE,40)`,
+    [ids[1], site.rows[0].id, refs[0], ids[0], refs[1]],
+  );
+  const before = await pool!.query<{ geom: unknown; version: number }>('SELECT ST_AsGeoJSON(geom)::jsonb AS geom, version FROM sites WHERE id = $1', [site.rows[0].id]);
+  const outside = await patchSite(code, { version: 1, geometry: polygon(100.8, 10.8, 100.9, 10.9) });
+  expect(outside.response.status).toBe(409);
+  expect((outside.body.error as Record<string, unknown>).code).toBe('SURVEYS_OUTSIDE');
+  const details = (outside.body.error as { details: Record<string, unknown> }).details;
+  expect(details.surveyIds).toStrictEqual(ids);
+  expect((details.surveyIds as string[]).every((id) => typeof id === 'string')).toBe(true);
+  expect(new Set(details.surveyIds as string[]).size).toBe(2);
+  const after = await pool!.query<{ geom: unknown; version: number }>('SELECT ST_AsGeoJSON(geom)::jsonb AS geom, version FROM sites WHERE id = $1', [site.rows[0].id]);
+  expect(after.rows[0]).toStrictEqual(before.rows[0]);
+});
+
 
 integration('PATCH accepts a linked Survey exactly 50 meters from the edited geometry', async () => {
   const code = `PATCH-50-${postToken}`;
   const ref = `patch-50-${siteToken}`;
   surveyRefs.push(ref);
-  const created = await createSite(siteFeature(code, polygon(100.15, 10.15, 100.25, 10.25)));
+  const created = await createSite(siteFeature(code, polygon(100.6, 10.5, 100.65, 10.55)));
   expect(created.response.status).toBe(201);
   const site = await pool!.query<{ id: string }>('SELECT id FROM sites WHERE code = $1', [code]);
   await pool!.query(
     `INSERT INTO surveys (site_id,survey_ref,geom,surveyed_on,cover_percent)
-     VALUES ($1,$2,ST_Project(ST_SetSRID(ST_MakePoint(100.2,10.2),4326)::geography,50,pi()/2)::geometry,CURRENT_DATE,40)`,
+     VALUES ($1,$2,ST_Project(ST_SetSRID(ST_MakePoint(100.65,10.525),4326)::geography,50,pi()/2)::geometry,CURRENT_DATE,40)`,
     [site.rows[0].id, ref],
   );
-  const result = await patchSite(code, { version: 1, geometry: polygon(100.19, 10.19, 100.2, 10.21) });
+  const result = await patchSite(code, { version: 1, geometry: polygon(100.64, 10.52, 100.65, 10.53) });
   expect(result.response.status).toBe(200);
 });
 
@@ -262,7 +397,8 @@ integration('PATCH and Survey import serialize both lock orders without strandin
     const code = `PATCH-RACE-${suffix}-${siteToken}`;
     const ref = `patch-race-${suffix}-${siteToken}`;
     surveyRefs.push(ref);
-    const created = await createSite(siteFeature(code, polygon(100.1, 10.1, 100.2, 10.2)));
+    const west = importFirst ? 100.7 : 100.9;
+    const created = await createSite(siteFeature(code, polygon(west, 10.1, west + 0.01, 10.11)));
     expect(created.response.status).toBe(201);
     const coordinator = await pool!.connect();
     const importer = await pool!.connect();
@@ -276,8 +412,8 @@ integration('PATCH and Survey import serialize both lock orders without strandin
         values: {
           survey_ref: ref,
           site_code: code,
-          lon: '100.15',
-          lat: '10.15',
+          lon: importFirst ? '100.705' : '100.905',
+          lat: '10.105',
           surveyed_on: date.rows[0].today,
           cover_percent: '40',
           species: importSpeciesCode,
@@ -287,14 +423,14 @@ integration('PATCH and Survey import serialize both lock orders without strandin
       let patchPromise: Promise<{ response: Response; body: Record<string, unknown> }>;
       if (importFirst) {
         importPromise = importSurveyRecords(importer, [record]);
-        await waitForBlockedQuery('ST_DWithin(ST_SetSRID');
-        patchPromise = patchSite(code, { version: 1, geometry: polygon(100.3, 10.3, 100.4, 10.4) });
+        await waitForBlockedQuery('ST_Distance(ST_SetSRID');
+        patchPromise = patchSite(code, { version: 1, geometry: polygon(importFirst ? 100.72 : 100.92, 10.12, importFirst ? 100.73 : 100.93, 10.13) });
         await waitForBlockedQuery('ST_AsGeoJSON(');
       } else {
-        patchPromise = patchSite(code, { version: 1, geometry: polygon(100.3, 10.3, 100.4, 10.4) });
+        patchPromise = patchSite(code, { version: 1, geometry: polygon(importFirst ? 100.72 : 100.92, 10.12, importFirst ? 100.73 : 100.93, 10.13) });
         await waitForBlockedQuery('ST_AsGeoJSON(');
         importPromise = importSurveyRecords(importer, [record]);
-        await waitForBlockedQuery('ST_DWithin(ST_SetSRID');
+        await waitForBlockedQuery('ST_Distance(ST_SetSRID');
       }
       await coordinator.query('COMMIT');
       committed = true;

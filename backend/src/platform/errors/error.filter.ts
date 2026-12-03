@@ -76,6 +76,7 @@ function applicationStatus(code: string): number {
     case 'SITE_NOT_FOUND':
     case 'SURVEY_NOT_FOUND':
       return 404;
+    case 'SITE_OVERLAP':
     case 'DUPLICATE_CODE':
     case 'VERSION_CONFLICT':
     case 'SURVEYS_OUTSIDE':

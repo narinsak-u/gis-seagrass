@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from './auth/auth.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { ExportsModule } from './exports/exports.module';
+import { ReferenceModule } from './reference/reference.module';
 import type { DatabaseProvider } from './platform/database';
 import { DatabaseModule } from './platform/database/database.module';
 import { PlatformModule } from './platform/platform.module';
@@ -23,6 +24,7 @@ export class AppModule {
         authModule,
         DashboardModule.register(databaseModule),
         ExportsModule.register(databaseModule, authModule),
+        ReferenceModule.register(databaseModule),
         SitesModule.register(databaseModule, authModule, siteSurveyModule),
         SurveysModule.register(databaseModule, authModule, siteSurveyModule),
       ],

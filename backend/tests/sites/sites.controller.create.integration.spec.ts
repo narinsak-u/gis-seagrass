@@ -90,6 +90,84 @@ const siteFeature = (code: string, geometry: unknown, extra: Record<string, unkn
   geometry,
   properties: { code, name: `New ${code}`, ...extra },
 });
+function latitudeMetersPerDegree(latitude: number) {
+  const radians = latitude * Math.PI / 180;
+  return 111_132.92 - 559.82 * Math.cos(2 * radians) + 1.175 * Math.cos(4 * radians);
+}
+
+function longitudeMetersPerDegree(latitude: number) {
+  const radians = latitude * Math.PI / 180;
+  return (6_378_137 * Math.cos(radians) / Math.sqrt(1 - 0.00669437999014 * Math.sin(radians) ** 2)) * Math.PI / 180;
+}
+
+function overlapFeature(code: string, areaSquareMeters: number, centerMeters = 10, west = 100.7, south = 10.5) {
+  const longitudeMeters = longitudeMetersPerDegree(south);
+  const latitudeMeters = latitudeMetersPerDegree(south);
+  const overlapWidth = areaSquareMeters / 5;
+  return siteFeature(code, polygon(
+    west + (centerMeters - overlapWidth / 2) / longitudeMeters,
+    south,
+    west + (centerMeters + overlapWidth / 2) / longitudeMeters,
+    south + 5 / latitudeMeters,
+  ));
+}
+
+integration('POST /sites rejects shared interior over one square meter only', async () => {
+  const base = await createSite(siteFeature(
+    `OVERLAP-BASE-${postToken}`,
+    polygon(100.7, 10.5, 100.7 + 50 / longitudeMetersPerDegree(10.5), 10.5 + 10 / latitudeMetersPerDegree(10.5)),
+  ));
+  expect(base.response.status).toBe(201);
+
+  for (const area of [0.99, 1]) {
+    const accepted = await createSite(overlapFeature(`OVERLAP-OK-${area}-${postToken}`, area, area === 0.99 ? 10 : 20));
+    expect(accepted.response.status).toBe(201);
+  }
+
+  const rejected = await createSite(overlapFeature(`OVERLAP-NO-${postToken}`, 1.01, 40));
+  expect(rejected.response.status).toBe(409);
+  expect(rejected.body.error).toStrictEqual({
+    code: 'SITE_OVERLAP',
+    message: 'Site overlaps an active Site by more than 1 square meter',
+    details: {},
+  });
+
+  const touching = await createSite(siteFeature(
+    `OVERLAP-TOUCH-${postToken}`,
+    polygon(
+      100.7 + 50 / longitudeMetersPerDegree(10.5),
+      10.5,
+      100.7 + 55 / longitudeMetersPerDegree(10.5),
+      10.5 + 5 / latitudeMetersPerDegree(10.5),
+    ),
+  ));
+  expect(touching.response.status).toBe(201);
+
+  const retiredOverlap = await createSite(siteFeature(
+    `OVERLAP-RETIRED-${postToken}`,
+    polygon(100.5, 10.1, 100.6, 10.2),
+  ));
+  expect(retiredOverlap.response.status).toBe(201);
+  const reserved = await createSite(siteFeature(
+    siteCodes[3],
+    polygon(100.5, 10.1, 100.6, 10.2),
+  ));
+  expect(reserved.response.status).toBe(409);
+  expect((reserved.body.error as Record<string, unknown>).code).toBe('DUPLICATE_CODE');
+});
+
+integration('simultaneous overlapping POST /sites requests accept exactly one Site', async () => {
+  const codes = [`RACE-A-${postToken}`, `RACE-B-${postToken}`];
+  const geometry = polygon(100.8, 10.6, 100.8002, 10.6002);
+  const responses = await Promise.all(codes.map((code) => createSite(siteFeature(code, geometry))));
+  expect(responses.map(({ response }) => response.status).sort()).toStrictEqual([201, 409]);
+  expect(responses.find(({ response }) => response.status === 409)?.body.error)
+    .toMatchObject({ code: 'SITE_OVERLAP' });
+  expect((await pool!.query(
+    'SELECT COUNT(*)::int AS count FROM sites WHERE code = ANY($1::text[])',
+    [codes],
+  )).rows[0].count).toBe(1);
+});
 integration('POST /sites requires admin before validating parseable bodies', async () => {
   const invalid = { type: 'NotFeature' };
   for (const role of [null, 'viewer', 'editor'] as const) {
@@ -116,7 +194,7 @@ integration('POST /sites requires admin before validating parseable bodies', asy
 });
 
 integration('POST /sites stores the authenticated creator and updater', async () => {
-  const feature = siteFeature(`POST-${postToken}`, polygon(100.15, 10.15, 100.25, 10.25));
+  const feature = siteFeature(`POST-${postToken}`, polygon(100.7, 10.3, 100.8, 10.4));
   const { response, body } = await createSite(feature);
   expect(response.status).toBe(201);
   expect(Object.keys(body).sort()).toStrictEqual(['geometry', 'properties', 'type']);
@@ -199,12 +277,12 @@ integration('POST and PATCH preserve narrow valid Site geometry in storage and G
 });
 
 
-integration('POST /sites accepts MultiPolygon, chooses greatest overlap and allows Site overlap', async () => {
+integration('POST /sites accepts MultiPolygon without overlap', async () => {
   const { response, body } = await createSite(siteFeature(`MULTI-${postToken}`, {
     type: 'MultiPolygon',
     coordinates: [
-      polygon(100.3, 10.3, 100.4, 10.4).coordinates,
-      polygon(101.1, 10.1, 101.3, 10.3).coordinates,
+      polygon(100.6, 10.4, 100.7, 10.5).coordinates,
+      polygon(101.5, 10.1, 101.6, 10.2).coordinates,
     ],
   }));
   expect(response.status).toBe(201);
@@ -214,7 +292,7 @@ integration('POST /sites accepts MultiPolygon, chooses greatest overlap and allo
 });
 
 integration('POST /sites breaks equal geographic overlap ties by Province code', async () => {
-  const { response, body } = await createSite(siteFeature(`TIE-${postToken}`, polygon(100.5, 10.2, 101.5, 10.8)));
+  const { response, body } = await createSite(siteFeature(`TIE-${postToken}`, polygon(100.4, 10.8, 101.6, 10.9)));
   expect(response.status).toBe(201);
   expect((body.properties as Record<string, unknown>).province_code).toBe([provinceCodes[0], provinceCodes[1]].sort()[0]);
 });

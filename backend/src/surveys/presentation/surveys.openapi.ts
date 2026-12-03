@@ -5,6 +5,34 @@ export const SURVEY_ERROR_SCHEMA = {
     } },
   },
 };
+export const SURVEY_VIEWPORT_SCHEMA = {
+  type: 'object',
+  required: ['type', 'features', 'limit'],
+  properties: {
+    type: { type: 'string', enum: ['FeatureCollection'] },
+    limit: { type: 'integer', example: 1000 },
+    features: {
+      type: 'array',
+      maxItems: 1000,
+      items: {
+        type: 'object',
+        required: ['type', 'id', 'geometry', 'properties'],
+        properties: {
+          type: { type: 'string', enum: ['Feature'] },
+          id: { type: 'string', pattern: '^[1-9][0-9]*$' },
+          geometry: {
+            type: 'object',
+            required: ['type', 'coordinates'],
+            properties: { type: { type: 'string', enum: ['Point'] }, coordinates: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } } },
+          },
+          properties: { type: 'object', required: ['id'], properties: { id: { type: 'string' } }, additionalProperties: false },
+        },
+        additionalProperties: false,
+      },
+    },
+  },
+  additionalProperties: false,
+};
 
 const survey = {
   type: 'object', required: ['id', 'lon', 'lat', 'surveyed_on', 'cover_percent', 'species', 'note'], properties: {
